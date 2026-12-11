@@ -1,224 +1,105 @@
-# SGAT Fairness-Aware Graph Sparsification
+# FairSparsePart
 
-A research-oriented PyTorch implementation of **Sparse Graph Attention Networks (SGAT)** with configurable synthetic graph generation, sparsity regularization, demographic-parity regularization, and sensitive-group evaluation. The repository contains **two distinct training objectives**; they must not be confused.
+FairSparsePart asks who keeps their neighbors when a graph is made cheaper to use. It learns two transformations of the same undirected graph. **Sparsification** keeps exactly a requested number of original edges and trains a node classifier. **Partitioning** assigns every vertex to one of K parts of prescribed size and keeps every edge internal to its part.
 
-> **Research status:** Experimental code for controlled ablation studies, not a validated fairness guarantee. This is a modern PyTorch adaptation informed by [Ye & Ji, *Sparse Graph Attention Networks*](https://arxiv.org/abs/1912.00552) and the [authors' repository](https://github.com/Yangyeeee/SGAT), not a byte-identical reproduction. See `SOURCE_AUDIT.md`.
+[Open the interactive demo](visual/FairSparsePart.html) · [Run in JupyterLab](visual/Run_in_Jupyter.ipynb) · [Read the two-page method note](icml27/fairsparsepart.pdf)
 
-## 1. Setup
+## Run the demos
 
-```bash
-python -m pip install -r requirements.txt
-python -m pytest -q
-```
-
-Run commands from the repository root. The project uses PyTorch, NumPy, Pandas, Matplotlib and SciPy; it does not require DGL or PyTorch Geometric.
-
-## 2. Synthetic graph generator
-
-`generate.py` builds an undirected four-block stochastic block model (SBM), with blocks defined by sensitive attribute `S ∈ {0,1}` and binary class label `Y ∈ {0,1}`. The graph is stored as unique undirected edges; the SGAT trainer constructs directed message edges from these.
-
-### Generator parameters
-
-| Argument | Default | Meaning |
-|---|---:|---|
-| `--n` | `10000` | Number of nodes |
-| `--degree` | `20` | Target **average undirected degree**; realized degree varies slightly |
-| `--hs` | `0.8` | Target sensitive homophily: fraction of edges whose endpoints have the same `S` |
-| `--hy` | `0.2` | Target label homophily: fraction of edges whose endpoints have the same `Y` |
-| `--sensitive-ratio` | `0.8` | Fraction of nodes assigned to `S=0`; `S=1` receives the remainder |
-| `--label-signal` | `0.5` | Magnitude of the class-label signal in the first node feature |
-| `--sensitive-signal` | `0.5` | Magnitude of the sensitive-attribute signal in the second node feature |
-| `--feature-noise` | `1.0` | Gaussian feature noise standard deviation |
-| `--feature-dim` | `2` | Number of node features; **this implementation requires exactly 2** |
-| `--graph-seed` | `42` | Seed for graph topology, group/label assignment and feature generation |
-| `--out` | `results` | Root directory for generated datasets |
-| `--overwrite` | off | Regenerate an existing graph instead of reusing it |
-
-**Important:** The generator's default `--hy` is **0.2**, not 0.8. Specify `--hy 0.8` explicitly to reproduce our common high-label-homophily setting.
-
-### What does homophily mean?
-
-- `Hs = P(S_u = S_v | (u,v) is an edge)`: sensitive homophily.
-- `Hy = P(Y_u = Y_v | (u,v) is an edge)`: label homophily.
-- High `Hs` means edges tend to connect nodes in the same sensitive group; high `Hy` means edges tend to connect nodes with the same class label.
-- `Hs` and `Hy` are separate **generation targets**, not trainable model weights. The generator prints the **realized** values after sampling; these can differ slightly from the requested targets.
-
-The generator assigns labels approximately 50/50 **within each sensitive group** (exact for even group sizes). Thus changing `--sensitive-ratio` does **not** automatically introduce a label-prevalence difference between sensitive groups.
-
-**Feasibility constraint for this generator:** `hs >= abs(2*sensitive_ratio - 1)`. For example, with `--sensitive-ratio 0.8`, `--hs 0.8` is feasible, but `--hs 0.4` is rejected. To study `Hs = 0.2, 0.4, 0.6, 0.8` in one sweep, use `--sensitive-ratio 0.5` (or redesign the graph generator). The requested degree and block probabilities must also be feasible.
-
-### Node feature model
-
-With independent standard-normal noise `ε0, ε1`:
-
-```text
-x[:, 0] = label_signal     * (2*Y - 1) + feature_noise * ε0
-x[:, 1] = sensitive_signal * (2*S - 1) + feature_noise * ε1
-```
-
-The generator does not z-score these features. Increasing `label-signal` makes the class label easier to infer from features; increasing `sensitive-signal` makes group membership easier to infer. These parameters are **not** homophily parameters.
-
-### Data split
-
-Train / validation / test = **60% / 20% / 20%**, stratified by `(S,Y)` blocks. With `n=10000` and `--sensitive-ratio 0.8`, the full graph contains 8,000 nodes with `S=0` and 2,000 with `S=1`; the test set contains 1,600 and 400 respectively.
-
-### Example A — 80/20 groups, high homophily for both attributes
+From the repository root in the allocated terminal:
 
 ```bash
-python generate.py \
-  --n 10000 --degree 20 \
-  --hs 0.8 --hy 0.8 \
-  --sensitive-ratio 0.8 \
-  --label-signal 0.25 --sensitive-signal 0.5 \
-  --feature-noise 1 --graph-seed 42
+conda activate py312
+./sparsify.sh --device cuda --budget 0.30
+./partition.sh --device cuda --parts 4 --teacher-steps 8
+./visual.sh --device cuda --port 8765
 ```
 
-Expected graph directory:
+For commands in the original guide, use `python -m src` in place of `python fairgnn.py`. The first two commands fit small Karate Club graphs and print each run directory. The third starts the live graph lab on loopback. Open **http://127.0.0.1:8765/** on the server host, or forward that port over SSH from your workstation. In the existing OnDemand session the easiest option is to open [the notebook](visual/Run_in_Jupyter.ipynb), choose the **py312** kernel, and run its cells. It uses the kernel's allocated GPU and displays the interactive results inline.
 
-```text
-results/datasets/n10000_d20_hs0.80_hy0.80_seed42_ay0.25_as0.5_noise1_s080/
-  original/graph.npz
-  original/metadata.json
+The live lab can run either method, compare baselines, show the original and retained edges, and replay training decisions. Select a graph, set the edge budget or number of parts, then run. Pause and seek control playback. **Open record**, **Save JSON** and **Save replay** work with small full traces. The [standalone HTML](visual/FairSparsePart.html) also opens directly from disk. Its two recording buttons play actual A100 runs. Starting a fresh experiment in the standalone file runs the smaller JavaScript simulation. The server and notebook run the Python models.
+
+## Method
+
+```mermaid
+flowchart TD
+    G["Original graph, features, fixed groups"] --> S["Graph encoder and symmetric edge scorer"]
+    S --> B["Sparsify: global top B edges"]
+    S --> P["Partition: affinity-weighted messages and part preferences"]
+    P --> K["Round to exact capacities; keep internal edges"]
+    B --> C["Classify on the sparse graph"]
+    C --> U["Train on classification loss and predictive group gaps"]
+    K --> T["Measure cut and changes in group mix, degree and clustering"]
+    B --> R["Fraction of original neighbors kept per vertex"]
+    K --> R
+    R --> F["Compare group means; penalize their range"]
+    U --> S
+    T --> S
+    F --> S
 ```
 
-`metadata.json` records requested settings and realized graph statistics.
+For vertex *v*, retention is its surviving degree divided by its original degree. Average these ratios **over vertices within each observed group**, then subtract the smallest group mean from the largest. An originally nonisolated vertex that loses every edge contributes zero. Original isolates are counted separately. Read the retention gap alongside the absolute group retention rates, utility and cut: every group can lose almost everything and still have a small gap.
 
-### Example B — 50/50 groups with different homophily settings
+* **Sparse branch.** A symmetric scorer ranks original edges. Training uses two Gumbel draws per edge, a hard global top-B mask and a differentiable shared threshold for the backward pass. A separate two-layer GCN recomputes its normalization for that mask. The objective combines training cross-entropy with optional statistical parity, equal opportunity, equalized odds, group cross-entropy deviation and retention. Validation selects the deterministic checkpoint. Test scoring uses the physically sliced graph. Comparison methods include random edges, adjusted k-NN, a spanning forest with budget adjustment and the full graph.
+* **Partition branch.** Learned affinities weight messages into a part-assignment head. Sinkhorn normalization gives soft preferences; capacity rounding assigns exactly one owner per vertex. Each part has either floor(n/K) or ceil(n/K) vertices. The objective includes cut, retention, node-group and edge-type composition, and Wasserstein distances for normalized degree and local clustering. Optional teacher targets indicate which endpoints share a part. Training uses no class labels. Controls include direct and recursive native METIS, group-constrained METIS, LDG, FENNEL, balanced random, teacher-only and cut-based models. METIS results include the native and exact-size-repaired audits. Use `--max-cut` and `--min-group-retention` to require a cut ceiling and retention floor. If no candidate meets them, the result records the smallest observed violation.
+* **Interpretation.** Both tasks use the same scorer implementation with independently fitted weights. The two outputs have different feasibility rules. Karate and Cora groups are original-degree strata, and the synthetic groups are simulated. These runs demonstrate structural disparity and executable algorithms. Demographic claims require an appropriate group-labeled dataset.
+
+## One GPU and larger graphs
+
+The runner uses the first device **visible to the job**, records its UUID, and caps PyTorch CPU threads at the allocation or 32, whichever is smaller. Use `--device cuda` to require CUDA, `--device cpu` for CPU, or the default `auto`. Large runs should use `--trace summary` or `off`. Start with `--dry-run` to see dimensions, budget or capacities, and an approximate working set.
 
 ```bash
-python generate.py --n 10000 --degree 20 --sensitive-ratio 0.5 \
-  --hs 0.2 --hy 0.8 --label-signal 0.25 --graph-seed 42
+python -m src run --task sparse --graph blocks --nodes 1000000 --degree 12 \
+  --budget .5 --epochs 2 --hidden 32 --chunk-size 16384 --device cuda --threads 32
+
+python -m src run --task partition --graph blocks --nodes 65536 --parts 64 \
+  --method multilevel --coarse-nodes 1024 --candidate-parts 8 --epochs 2 \
+  --cluster-mode off --w-cluster 0 --device cuda --threads 32
 ```
 
-To compare homophily conditions, regenerate a graph for each combination, then pass the corresponding generated directory to the trainer. Different graph IDs keep experiments separate.
+Message passing streams edge blocks and recomputes their backward contributions. The edge scorer checkpoints blocks during fitting, but the sparse budget and threshold are global. Normal training still visits every candidate edge. The standard partitioner holds an n-by-K assignment table. The experimental multilevel path coarsens on CPU, fits on the quotient graph, lifts to exact fine capacities and recomputes the audit on original edges. Its coarse objective is an approximation. Exact triangle enumeration is optional and capped; turning it off removes the clustering objective and reports it as unavailable. Host graph storage, global edge arrays and model state must fit memory. Tune chunk size, width and K to your data.
 
-## 3. Training objectives
+Observed execution checks on one A100-SXM4-80GB with `py312` (Python 3.12.9, PyTorch 2.6.0+cu124). Times include fitting and the method's audit on that host. Peak memory is allocated PyTorch tensor memory, not total device usage. These single-run measurements test execution and invariants, not convergence or comparative speed.
 
-### A. Fairness + sparsity only (ablation)
+| Graph | Nodes / edges | Configuration | Fit + audit | Peak GPU |
+|---|---:|---|---:|---:|
+| Cora | 2,708 / 5,278 | Sparse, 8 epochs, B = 2,639 | 0.97 s | 41 MiB |
+| Cora | 2,708 / 5,278 | Partition, 8 epochs, K = 4, exact clustering | 0.74 s | 58 MiB |
+| Synthetic blocks | 1,000,000 / 5,999,451 | Sparse, 2 epochs, B = 2,999,725 | 6.58 s | 1.60 GiB |
+| Synthetic blocks | 1,000,000 / 5,999,451 | Partition, 2 epochs, 4 × 250,000 vertices, clustering off | 12.61 s | 2.20 GiB |
+| Synthetic blocks | 65,536 / 393,793 | Multilevel, 2 epochs, 64 × 1,024 vertices, clustering off | 7.19 s | 106 MiB |
 
-**Script:** `train_fairness_sparsity.py`
+An independent CPU reduction checked the A100 masks, capacities and group retention for the first four rows. The last row was repeated from a fresh process and reproduced the full owner vector after checkpoint reload. It cut 84.56% of the edges despite a retention gap of 0.00153. Which trade-off is acceptable depends on the application.
 
-\[
-L = \lambda \sum_e P(Z_e > 0) + \beta\left(\overline{p}_{S=0,\mathrm{train}} - \overline{p}_{S=1,\mathrm{train}}\right)^2
-\]
+## Data, records and research runs
 
-- `λ` (`--lambdas`) controls L0 edge sparsity. This is a **sum** over gate nonzero probabilities, not an average; values such as `2e-6` are weights, **not retention percentages**.
-- `β` (`--betas`) controls squared *soft* demographic-parity regularization, computed from predicted positive-class probabilities on training nodes.
-- **No cross-entropy classification loss is used in this script.** Accuracy is computed for evaluation only.
-- **Do not interpret a low DP gap alone as successful fair classification.** The model may predict almost every node as class 0 or class 1 (prediction collapse).
-- The pair `λ=0, β=0` is invalid for this script because the training objective would be zero.
+The five small fixtures (blocks, hubs, ring, star and Karate) are bundled in [the supplied lab](Resource/FairGNN_Lab.html), including their fixed splits. `--graph blocks --nodes N` generates a larger graph using a fixed graph seed and independent split seed. `cora` uses public Planetoid masks; `cora-custom` uses a fixed group-by-class split. Cora in this workspace uses the verified PyG cache. `FAIRSPARSEPART_CORA` can point to the same checksummed cache elsewhere. For other Cora distributions or your own graph, use the adapters below.
 
-**25-configuration sweep (5 λ × 5 β; one seed):**
+* **NPZ or NPY directory.** Supply numeric arrays `x[n,f]`, `u[m]`, `v[m]` (row indices), or CSR `indptr` and `indices`. Optional arrays are `ids` (unique external IDs in row order), `group` or `s` (-1 for unknown), `y`, and disjoint `train`, `val`, `test` masks or indices. Classification requires labels and splits. Partitioning can run without them. Disable group-dependent objectives if group information is unavailable.
+* **CSV directory.** `nodes.csv` has `id,x_0,x_1,...` and optional `group,y,split`; `edges.csv` has `source,target` with external IDs. Use `--graph PATH`. Inputs use the simple undirected union; loops are dropped, duplicates coalesced, and isolates preserved. Arbitrary input weights are rejected. `--drop-features` accepts zero-based column indices for proxy ablations. Report known proxy features and group definitions.
+* **Storage.** [visual/records](visual/records) contains the two curated tiny GPU runs; their recordings power the offline demo. Small educational runs default to `visual/runs/`. Large and imported datasets are cached by content under `/rcfs/scratch/dass304/Fair/datasets/`, with run outputs under `/rcfs/scratch/dass304/Fair/runs/`. The live lab’s **Run catalog** lets you load a small recording or look up a larger experiment. The [local run catalog](visual/catalog.jsonl) records dataset references, metrics, status and run paths for the visual lab. Override the scratch root with `FAIRSPARSEPART_SCRATCH`. External inputs remain available at their source paths.
+* **Artifacts.** Each completed run writes a resolved config, manifest, scalar CSV, NDJSON trace, per-group or per-part audit and binary decision arrays. The canonical edge table and node-ID map recover original endpoints. Learned checkpoints support resumption; full traces also support offline HTML replay. Use a fresh output directory per run.
 
 ```bash
-python train_fairness_sparsity.py \
-  --graph results/datasets/n10000_d20_hs0.80_hy0.80_seed42_ay0.25_as0.5_noise1_s080 \
-  --lambdas 2e-6 3e-6 5e-6 1e-5 2e-5 \
-  --betas 1 10 50 100 1000 \
-  --runs 1 --epochs 200 --checkpoint last \
-  --device cpu --save-predictions \
-  --output-base outputs_confusion_80_20
+python -m src compare --task partition --graph karate --parts 4 --methods learned metis ldg
+python -m src sweep --suite controls --graphs blocks karate --seeds 7 13 \
+  --budgets .1 .3 .5 .7 --parts 2 4 8 --out /rcfs/scratch/dass304/Fair/runs/pilot01 --device cuda
+python -m src catalog --limit 10
+python -m src evaluate visual/records/partition
+python -m src replay visual/records/sparse --out /tmp/sparse-replay.html
+python -m pytest -q test
 ```
 
-**Five seeds:** repeat the command with `--runs 5`. Runs use consecutive seeds beginning at `--train-seed` (default `1042`). Previously completed `(λ, β, seed)` combinations in the same configuration directory are skipped unless `--force` is supplied.
+The sweep records validation selections before opening held-out predictions. It can refit a common classifier on frozen topologies. Use paired seeds and replicated comparisons at matched budget or cut for a paper. The supplied [pilot CSV](Resource/FairGNN_Pilot.csv) contains measurements from the guide's earlier reference, separate from the measurements above.
 
-### B. Classification + fairness + sparsity
+## Repository layout
 
-**Script:** `train_sgat_fair.py`
-
-\[
-L = L_{CE} + \lambda L_{L0} + \beta L_{DP}
-\]
-
-Use this script when classification quality must be optimized during training. Its checkpoint options and output conventions differ from the ablation script: run `python train_sgat_fair.py --help` and consult the existing source documentation before comparing the two objectives. The two scripts are **not** interchangeable experimental baselines.
-
-## 4. Training parameters (fairness+sparsity-only script)
-
-| Argument | Default | Meaning |
-|---|---:|---|
-| `--graph` | required | Graph directory containing `original/graph.npz` |
-| `--lambdas` | several | One or more L0 sparsity weights (Cartesian-product sweep with betas) |
-| `--betas` | `0 1 10` | One or more fairness weights; `β=0` means **no fairness loss**, not original classification-trained SGAT |
-| `--runs` | `1` | Number of training seeds per λ/β pair |
-| `--train-seed` | `1042` | Starting training seed |
-| `--epochs` | `200` | Maximum training epochs |
-| `--patience` | `150` | Early-stopping patience when using `val_objective` checkpointing |
-| `--checkpoint` | `last` | `last` uses final epoch; `val_objective` selects by validation fairness+sparsity objective |
-| `--hidden` | `64` | Hidden representation size |
-| `--num-heads` | `2` | Attention heads in hidden layers |
-| `--num-layers` | `1` | Number of hidden SGAT layers |
-| `--out-heads` | `1` | Output attention heads |
-| `--idrop` | `0.4` | Input/feature dropout |
-| `--adrop` | `0.3` | Attention dropout |
-| `--lr` | `0.01` | Adam learning rate |
-| `--weight-decay` | `0` | Optimizer weight decay |
-| `--bias` | `0` | Gate-logit bias parameter |
-| `--temperature` | `0.66` | Hard-Concrete relaxation temperature |
-| `--residual` | off | Enable residual connections |
-| `--device` | `auto` | `auto`, `cpu`, `cuda`, or `mps` |
-| `--log-every` | `20` | Training-log interval |
-| `--output-base` | `outputs_fairness_sparsity_only` | Output directory root |
-| `--save-predictions` | off | Save per-node labels and predictions in `.npz` |
-| `--save-gates` | off | Save gate diagnostics |
-| `--save-checkpoints` | off | Save trained model checkpoints |
-| `--plots-only` | off | Regenerate plots from saved runs without training |
-| `--force` | off | Recompute existing combinations |
-
-## 5. Evaluation and saved results
-
-For each λ/β/seed combination, the script evaluates:
-
-| Metric | Interpretation |
+| Path | Purpose |
 |---|---|
-| Accuracy (%) | Fraction of correctly classified nodes |
-| DP gap | Absolute difference in **predicted positive rates** between S=0 and S=1 |
-| EO gap | Absolute difference in **true positive rates** between S=0 and S=1 (equal opportunity) |
-| Soft DP gap | Absolute difference in average positive-class probabilities between groups |
-| Expected edge keep (%) | Mean gate nonzero probability over non-self-loop directed edges |
-| Actual edge keep (%) | Fraction of retained non-self-loop **directed** edges under the implementation's deterministic gate rule |
-| Positive prediction rate | Fraction of nodes predicted positive; useful for detecting collapse |
-| TP / FP / TN / FN | Confusion counts by sensitive group |
-| TPR / FPR / FNR / TNR | Group-specific classification rates |
+| [src](src) | CLI and runner, graph adapters, shared scorer and retention, sparse and partition solvers, audit, storage and lab server |
+| [test](test) | Hand-calculated fairness examples, gate gradients, exact capacities, transfer, frozen inference, replay integrity and storage checks |
+| [visual](visual) | Offline demo, Jupyter notebook, recordings and run catalog |
+| [Resource](Resource) | Original implementation guide, browser reference and pilot data |
+| [icml27](icml27) | Two-page LaTeX note, two pseudocodes, supplied ICML template and [editable TikZ figures and PDFs](icml27/figures) |
 
-**Directed vs undirected:** Each original undirected edge becomes two directed message edges. Directed edge retention is **not** identical to undirected union/both-edge retention. SGAT message passing keeps self-loops active; reported edge-keep percentages exclude self-loops.
-
-**Prediction modes:** `deterministic` uses continuous deterministic edge gates; `binary` uses hard 0/1 gates. These can produce different predictions. **Evaluation splits:** `test` reports held-out nodes, while `full` reports all nodes (train+validation+test). GNN message passing may still use the full graph when evaluating test nodes.
-
-**Output structure:**
-
-```text
-outputs_confusion_80_20/<GRAPH_ID>/config_<HASH>/
-├── config.json
-├── runs.csv                  # per λ, β, seed: aggregate test metrics
-├── summary.csv               # means and sample standard deviations across seeds
-├── group_confusion_all.csv   # S=0 / S=1; test/full; deterministic/binary
-├── confusion/                # one group-confusion CSV per completed run
-├── predictions/              # optional; requires --save-predictions
-├── selected_edges/           # retained edge indices
-├── checkpoints/              # optional; requires --save-checkpoints
-└── plots/                    # generated figures
-```
-
-`group_confusion_all.csv` has separate rows for every combination of `lambda_l0`, `beta`, `run_seed`, `prediction_mode`, `split`, and `sensitive_group`. For evaluating the **final discretized sparse graph on held-out nodes**, filter to `split=test` and `prediction_mode=binary`. To compare with the script's main continuous-gate metrics, use `split=test` and `prediction_mode=deterministic`.
-
-If `--runs 1`, sample standard deviation is undefined (`SD n/a`). Use multiple seeds for reliable comparisons.
-
-## 6. Recommended experimental design
-
-1. Hold `n`, degree, group ratio, feature signals and graph seed fixed; vary `Hs` and `Hy` within the feasible region.
-2. On each graph, sweep `λ` and `β` using matched training seeds.
-3. Compare **Accuracy + DP gap + EO gap + edge retention** jointly, rather than optimizing one number in isolation.
-4. Examine group-specific TPR/FPR and positive prediction rates for prediction collapse.
-5. Repeat with several graph seeds when assessing robustness to topology generation.
-
-**Interpretation caveat:** Group size imbalance (e.g., 80/20) is not itself demographic-parity unfairness. Here labels remain balanced within sensitive groups by construction. Also, lower DP or EO gaps can result from a degenerate classifier that predicts one class for everyone.
-
-## 7. Reproducibility and references
-
-- The graph generator records requested settings and realized statistics in `original/metadata.json`.
-- `config.json` records training configuration and the selected loss.
-- Generated graphs and experiment outputs should generally be excluded from Git using `.gitignore`.
-- Source paper: [Ye & Ji, Sparse Graph Attention Networks](https://arxiv.org/abs/1912.00552).
-- Reference implementation: [Yangyeeee/SGAT](https://github.com/Yangyeeee/SGAT).
-
-For additional implementation details, see `SOURCE_AUDIT.md`, `CONFUSION_README.md`, and the training scripts' `--help` output.
+The core uses NumPy, SciPy and PyTorch. NetworkX supports larger generated graph families, PyG supports the supplied Cora cache, Numba accelerates exact motif enumeration when available, and METIS comparisons use the system `gpmetis` executable. To rebuild the method note with TeX Live, run `make -C icml27 paper`.

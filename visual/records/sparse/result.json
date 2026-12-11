@@ -1,0 +1,292 @@
+{
+  "selected": [
+    1,
+    4,
+    5,
+    6,
+    16,
+    17,
+    18,
+    21,
+    23,
+    27,
+    31,
+    32,
+    33,
+    36,
+    38,
+    45,
+    47,
+    48,
+    49,
+    50,
+    52,
+    53,
+    54,
+    55,
+    56,
+    58,
+    59,
+    60,
+    61,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    74,
+    76,
+    77,
+    78,
+    79,
+    82,
+    83,
+    84,
+    86,
+    88,
+    89,
+    90,
+    94,
+    95,
+    98,
+    99,
+    100,
+    102,
+    103,
+    104,
+    105,
+    107,
+    108,
+    109,
+    110,
+    114,
+    116,
+    117,
+    125,
+    126,
+    127,
+    129
+  ],
+  "metrics": {
+    "ce": 0.6845663785934448,
+    "acc": 0.5555555820465088,
+    "dp": 0.0,
+    "eo": 0.0,
+    "eod": 0.0,
+    "cegap": 0.00909087061882019,
+    "acc_gap": 0.10000002384185791,
+    "worst_acc": 0.5,
+    "count": 9,
+    "min_support": 1,
+    "excluded_unknown_group": 0,
+    "macro_f1": 0.35714285714285715,
+    "roc_auc": 0.6,
+    "kept": 73,
+    "retention": 0.14523178339004517,
+    "realized_fraction": 0.4965986394557823
+  },
+  "split_metrics": {
+    "train": {
+      "ce": 0.675480842590332,
+      "acc": 0.6666666865348816,
+      "dp": 0.09954750537872314,
+      "eo": 0.125,
+      "eod": 0.4285714030265808,
+      "cegap": 0.007889211177825928,
+      "acc_gap": 0.22624433040618896,
+      "worst_acc": 0.5384615659713745,
+      "count": 30,
+      "min_support": 1,
+      "excluded_unknown_group": 0,
+      "group_counts": {
+        "0": 13,
+        "1": 17
+      },
+      "per_class": {
+        "1": {
+          "dp": 0.09954750537872314,
+          "eo": 0.125,
+          "fpr_gap": 0.4285714030265808,
+          "eod": 0.4285714030265808
+        }
+      },
+      "undefined": {},
+      "supported_classes": {
+        "dp": 1,
+        "eo": 1,
+        "eod": 1
+      },
+      "aggregation": "positive class",
+      "group_confusion": {
+        "0": {
+          "1": {
+            "tp": 7,
+            "fp": 5,
+            "fn": 1,
+            "tn": 0,
+            "positive_rate": 0.9230769276618958
+          }
+        },
+        "1": {
+          "1": {
+            "tp": 10,
+            "fp": 4,
+            "fn": 0,
+            "tn": 3,
+            "positive_rate": 0.8235294222831726
+          }
+        }
+      },
+      "macro_f1": 0.5738636363636364,
+      "roc_auc": 0.5648148148148148
+    },
+    "validation": {
+      "ce": 0.6955007910728455,
+      "acc": 0.5555555820465088,
+      "dp": 0.0,
+      "eo": 0.0,
+      "eod": 0.0,
+      "cegap": 0.007330358028411865,
+      "acc_gap": 0.10000002384185791,
+      "worst_acc": 0.5,
+      "count": 9,
+      "min_support": 1,
+      "excluded_unknown_group": 0,
+      "group_counts": {
+        "0": 4,
+        "1": 5
+      },
+      "per_class": {
+        "1": {
+          "dp": 0.0,
+          "eo": 0.0,
+          "fpr_gap": 0.0,
+          "eod": 0.0
+        }
+      },
+      "undefined": {},
+      "supported_classes": {
+        "dp": 1,
+        "eo": 1,
+        "eod": 1
+      },
+      "aggregation": "positive class",
+      "group_confusion": {
+        "0": {
+          "1": {
+            "tp": 2,
+            "fp": 2,
+            "fn": 0,
+            "tn": 0,
+            "positive_rate": 1.0
+          }
+        },
+        "1": {
+          "1": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "tn": 0,
+            "positive_rate": 1.0
+          }
+        }
+      },
+      "macro_f1": 0.35714285714285715,
+      "roc_auc": 0.3
+    },
+    "test": {
+      "ce": 0.6845663785934448,
+      "acc": 0.5555555820465088,
+      "dp": 0.0,
+      "eo": 0.0,
+      "eod": 0.0,
+      "cegap": 0.00909087061882019,
+      "acc_gap": 0.10000002384185791,
+      "worst_acc": 0.5,
+      "count": 9,
+      "min_support": 1,
+      "excluded_unknown_group": 0,
+      "group_counts": {
+        "0": 4,
+        "1": 5
+      },
+      "per_class": {
+        "1": {
+          "dp": 0.0,
+          "eo": 0.0,
+          "fpr_gap": 0.0,
+          "eod": 0.0
+        }
+      },
+      "undefined": {},
+      "supported_classes": {
+        "dp": 1,
+        "eo": 1,
+        "eod": 1
+      },
+      "aggregation": "positive class",
+      "group_confusion": {
+        "0": {
+          "1": {
+            "tp": 2,
+            "fp": 2,
+            "fn": 0,
+            "tn": 0,
+            "positive_rate": 1.0
+          }
+        },
+        "1": {
+          "1": {
+            "tp": 3,
+            "fp": 2,
+            "fn": 0,
+            "tn": 0,
+            "positive_rate": 1.0
+          }
+        }
+      },
+      "macro_f1": 0.35714285714285715,
+      "roc_auc": 0.6
+    }
+  },
+  "metrics_split": "test",
+  "retention_audit": {
+    "gap": 0.14523178339004517,
+    "rates": {
+      "0": 0.5899848937988281,
+      "1": 0.44475311040878296
+    },
+    "support": {
+      "0": 21,
+      "1": 27
+    },
+    "lost_all": {
+      "0": 0.0476190485060215,
+      "1": 0.18518519401550293
+    },
+    "original_isolates": 0,
+    "new_isolates": 6,
+    "kept_rate": 0.49659863114356995
+  },
+  "construction": {
+    "method": "learned",
+    "original_components": 1,
+    "output_components": 7
+  },
+  "selection_epoch": 2,
+  "validation_accuracy_floor": null,
+  "best_attainable_validation_accuracy": 0.5555555820465088,
+  "unavailable_validation_terms": [],
+  "predictive_objective_active": true,
+  "checkpoint": "sparse_best.pt",
+  "status": "completed",
+  "decision_sha256": "3ccac818a7603d55076853d13527e87015945b31ffa0582905b1ff2d3427c404",
+  "run_dir": "visual/records/sparse"
+}

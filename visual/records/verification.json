@@ -1,0 +1,32 @@
+[
+  {
+    "task": "sparse",
+    "method": "learned",
+    "n": 48,
+    "m": 147,
+    "epochs": 12,
+    "audit": "passed",
+    "retention": 0.14523178339004517,
+    "device": "cuda:0",
+    "threads": 32,
+    "gpu_uuid": "117d262b-1fa9-aedb-a3b2-0b1f57ecba52",
+    "fit_and_audit_seconds": 10.914673927007243,
+    "wall_seconds": 11.33376129498356,
+    "peak_cuda_allocated_bytes": 18345984
+  },
+  {
+    "task": "partition",
+    "method": "learned",
+    "n": 48,
+    "m": 147,
+    "epochs": 12,
+    "audit": "passed",
+    "retention": 0.05762996556647343,
+    "device": "cuda:0",
+    "threads": 32,
+    "gpu_uuid": "117d262b-1fa9-aedb-a3b2-0b1f57ecba52",
+    "fit_and_audit_seconds": 1.2164009959960822,
+    "wall_seconds": 1.294356723985402,
+    "peak_cuda_allocated_bytes": 18380800
+  }
+]

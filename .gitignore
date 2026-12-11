@@ -1,31 +1,19 @@
-# Python
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 .venv/
-venv/
-
-# macOS
 .DS_Store
-
-# Generated graphs
-results/datasets/
-
-# Experiment outputs
-outputs/
-outputs_*/
-outputs*/
-
-# Model checkpoints
-*.pt
-*.pth
-*.ckpt
-
-# Temporary files
-*.log
-*.tmp
-
-# Environment variables and secrets
 .env
 .env.*
 !.env.example
+*.log
+*.tmp
+*.pt
+*.pth
+*.ckpt
+!visual/records/*/*.pt
+/runs/
+/visual/runs/
+/icml27/.build/

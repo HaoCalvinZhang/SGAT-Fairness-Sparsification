@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "run_id": "910099eeaf1447ecb21decac3216ccab",
+  "status": "completed",
+  "host": "a100-07",
+  "torch": "2.6.0+cu124",
+  "python": "3.12.9",
+  "cuda": "12.4",
+  "device": "cuda:0",
+  "threads": 32,
+  "gpu": "NVIDIA A100-SXM4-80GB",
+  "gpu_uuid": "117d262b-1fa9-aedb-a3b2-0b1f57ecba52",
+  "slurm_job": "1783171",
+  "slurm_step": "1",
+  "plan": {
+    "edges": 73,
+    "n": 48,
+    "m": 147,
+    "device": "cuda:0",
+    "estimated_working_gib": 0.0003046989440917969,
+    "scope": "in-memory estimate before fitting; graph I/O, motifs, solver workspace and allocator overhead vary"
+  },
+  "graph": {
+    "hashes": {
+      "edges": "e553492ee279ae9cea40ef401bf52a567bbe9689d885ca41eaff71afe1993d36",
+      "ids": "db7edf9423b9c0761a86d6cff1b8576a4bee035cb9a84898920d6e76f4322f55",
+      "x": "0bffb75bac2a741eefd488d6028d6f2fd1dedca0f19e9d7c03b74a4b8600acf5",
+      "group": "35316e115adbaa3b003b599a041c28a2f6f09bad222b42a8ff4171cf50932c1a",
+      "splits": "a7fcc24f6ca25cf8e5c21acaf29d2b9ae6eabedf0e86b4dea53b1a98e385875e",
+      "y": "fe572c23721b6a1f338580377c8235054afdd52b2bcf5a19eeb7dc37be038e6d"
+    },
+    "raw_arcs": 147,
+    "dropped_loops": 0,
+    "merged_arcs": 0,
+    "direction": "undirected_union",
+    "weights": "unit"
+  },
+  "group_definition": "Simulated groups and labels from a noisy latent variable.",
+  "git_commit": "363f89d2bb4d1fed78e7def014b2cc07f2988f3a",
+  "dtype": "float32",
+  "deterministic_algorithms": false,
+  "data_seconds": 0.30258123399107717,
+  "implementation_sha256": "5d105c07282a791290bfdc800e444109b31ae817ee01d763d9c81d7284b57fce",
+  "peak_cuda_allocated_bytes": 18345984,
+  "peak_cuda_reserved_bytes": 23068672,
+  "fit_and_audit_seconds": 10.914673927007243,
+  "wall_seconds": 11.33376129498356
+}

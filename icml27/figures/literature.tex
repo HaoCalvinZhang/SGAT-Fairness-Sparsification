@@ -1,0 +1,20 @@
+% Compile with pdflatex. All text uses the template's Times family.
+\documentclass[tikz,border=1pt]{standalone}
+\usepackage{times}
+\definecolor{bluefield}{HTML}{195780}
+\definecolor{greenfield}{HTML}{256657}
+\definecolor{goldfield}{HTML}{8C4A19}
+\begin{document}
+\begin{tikzpicture}[x=1mm,y=1mm,font=\fontsize{9}{10}\selectfont,align=center,
+  text=black!92,region/.style={line width=.65pt,fill opacity=.10}]
+  \draw[region,draw=bluefield,fill=bluefield] (-13,7) ellipse (24 and 17);
+  \draw[region,draw=greenfield,fill=greenfield] (13,7) ellipse (24 and 17);
+  \draw[region,draw=goldfield,fill=goldfield] (0,-8) ellipse (27 and 16);
+  \node at (-18.9,13.2) {Graph\\sparsification};
+  \node at (18.9,13.2) {Graph\\partitioning};
+  \node at (0,-16.8) {Group fairness};
+  \node[text=bluefield] at (-18.1,-3) {FS-GNN};
+  \node[text=greenfield] at (18.1,-3) {Liu et al.};
+  \node[font=\bfseries] at (0,1.3) {This work};
+\end{tikzpicture}
+\end{document}

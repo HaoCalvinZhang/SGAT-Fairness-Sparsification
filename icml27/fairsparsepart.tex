@@ -1,0 +1,104 @@
+\documentclass{article}
+\usepackage{microtype,graphicx,amsmath,amssymb}
+\usepackage{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\usepackage[preprint]{icml2027}
+\icmltitlerunning{FairSparsePart: Group Retention in Graph Sparsification and Partitioning}
+\icmlkeywords{graph sparsification, graph partitioning, group fairness}
+\newcommand{\FR}{F_{\mathrm R}}
+% Internal method note without an author/contact block. Use the template's
+% own preprint notice and copyright box rather than inventing contact details.
+\makeatletter
+\newcommand{\methodnotenotice}{\global\icml@noticeprintedtrue\@copyrightspace}
+\makeatother
+\begin{document}
+\twocolumn[
+\icmltitle{FairSparsePart: Who Keeps Their Neighbors After\\
+Graph Sparsification or Partitioning?}
+\vspace{2pt}\centerline{\emph{Proposed method}}
+\vskip 0.3in
+]
+\methodnotenotice
+\begin{abstract}
+A graph sparsifier chooses edges under a budget. A partitioner keeps the edges within each part. Either choice can cost some groups more neighbors than others. We measure this disparity by the fraction of each vertex's original neighborhood that survives, averaged within groups. We use it alongside predictive utility for sparsification and cut size and local topology for partitioning.
+\end{abstract}
+\section{What survives a graph transformation?}
+Let $G=(V,E)$ be an undirected graph on a fixed vertex set. Count each original non-loop edge once. Both tasks output a binary mask $z$ on $E$. For sparsification, $z$ can select any $B$ distinct edges. For partitioning, an edge survives exactly when its endpoints receive the same part ID. This restriction changes which neighborhoods the learner can preserve (Figure~\ref{fig:flow}).
+
+For a vertex $v$ of original degree $d_v>0$, let $r_v=\sum_{e\ni v}z_e/d_v$. With $I_g$ the originally nonisolated vertices of known group $g$, define
+\begin{equation}
+R_g=\frac{1}{|I_g|}\sum_{v\in I_g}r_v,\qquad
+\FR=\max_g R_g-\min_g R_g .
+\label{eq:ret}
+\end{equation}
+Every eligible vertex has equal weight within its group, including vertices that lose their last neighbor. Report each $R_g$, its support and the overall fraction of edges kept. A comparison needs at least two supported groups.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{figures/framework.pdf}
+\caption{Two ways to transform one triangle. Solid edges survive. Dashed edges are removed. Shaded outlines enclose the two parts. The group audit uses the same original neighborhood in both branches.}
+\label{fig:flow}
+\end{figure}
+
+In Figure~\ref{fig:flow}, suppose the top vertex belongs to group A and the bottom two belong to B. The sparse output gives $(R_A,R_B)=(1,\tfrac12)$. The partition gives $(0,\tfrac12)$. Both have $\FR=\tfrac12$, although the group with lower retention reverses and the partition isolates a vertex. The group means reveal which vertices bear the cost.
+
+\section{Relation to prior work}
+SGS-GNN learns which edges to sample for prediction \citep{sgsgnn}. FS-GNN adds fairness to graph and model sparsification \citep{fsgnn}. In partitioning, \citet{fairpart} study how clusters represent vertex groups and edge types. We connect these questions through $\FR$ (Figure~\ref{fig:venn}).
+
+\begin{figure}[!b]
+\centering\includegraphics[width=.86\columnwidth]{figures/literature.pdf}
+\caption{Research scope. The center marks our question about group retention under two transformations. The adjacent overlaps show examples of prior work.}
+\label{fig:venn}
+\end{figure}
+
+
+\clearpage
+\section{Fairness at a fixed edge budget}
+Encode the original graph and score each pair of endpoint embeddings using their absolute difference and elementwise product. Reversing an edge leaves its score unchanged. During training, perturb each logit by the difference of two independent Gumbel draws and keep exactly the $B$ highest scores. To supply a gradient to edges on either side of the cutoff, solve for a common threshold $b$ such that $\sum_e \sigma((s_e-b)/\tau)=B$, where $s_e$ is the perturbed score and $\tau>0$. Use the hard mask for the forward pass and the derivative of this relaxed mask for the backward pass. The endpoints $B=0$ and $B=|E|$ have fixed masks.
+
+\begin{algorithm}[h]
+\caption{Sparsification with group fairness}
+\label{alg:sparse}
+\begin{algorithmic}[1]
+\REQUIRE Graph, features, groups, fixed data splits, budget $B$
+\FOR{each training epoch}
+  \STATE Score the original edges and perturb the logits.
+  \STATE Keep the global top $B$ with a straight-through gate.
+  \STATE Recompute graph normalization using this mask. Predict node classes with a weighted GCN.
+  \STATE Update scorer and classifier using training cross-entropy, enabled prediction penalties and $\FR$.
+  \STATE Score a deterministic top-$B$ graph on validation nodes and retain the preferred checkpoint.
+\ENDFOR
+\STATE Freeze the checkpoint. Export its $B$ edges and evaluate test predictions on that sparse graph.
+\end{algorithmic}
+\end{algorithm}
+
+The predictor receives original node features and the masked graph. Unit self-loops allow a vertex to keep its own features and do not count toward its edge budget. For binary classification, statistical parity compares positive prediction rates across groups. Equal opportunity compares true positive rates. The optimizer can use the corresponding group differences in predicted probabilities and a group cross-entropy penalty. Compute predictive losses on the training split. At a fixed budget, compare selected models by held-out accuracy, group prediction gaps and neighbor retention.
+
+
+\paragraph{Working on one GPU.} Neighborhood aggregation and scoring can process edge blocks while retaining a single global budget. Training still touches all candidate edges. Pruning lowers the number traversed by the exported classifier. On the partition branch the dense vertex-by-part preferences grow as $|V|K$, even with streamed edge blocks.
+
+\newpage
+\section{Fairness at fixed part sizes}
+Learn one owner $c_v$ for every vertex. Edges contribute weighted messages to part preferences. Soft row and column normalization encourages target part masses $q_j$. Rounding enforces each capacity exactly. Internal edges have $z_{uv}=\mathbf{1}[c_u=c_v]$. This objective uses no node class labels.
+
+\begin{algorithm}[h]
+\caption{Partitioning with group fairness}
+\label{alg:part}
+\begin{algorithmic}[1]
+\REQUIRE Graph, features, groups and $K$ parts
+\STATE Set $q_j$ to near-equal sizes summing to $|V|$. Optionally build teacher co-membership targets.
+\FOR{each training epoch}
+  \STATE Score edges, aggregate weighted messages and compute node preferences over parts.
+  \STATE Normalize memberships. Round in preference order, accepting proposals up to each remaining capacity.
+  \STATE Keep all edges with common owners. Evaluate the structural objective $J$ on the induced parts.
+  \STATE Use soft membership gradients to update the model, optionally adding teacher edge supervision.
+  \STATE Keep the deterministic rounding with lowest $J$ so far.
+\ENDFOR
+\STATE Export owners, internal edges and cut edges.
+\end{algorithmic}
+\end{algorithm}
+
+The objective $J$ combines the cut fraction, $\FR$ and four discrepancies between each part and the whole graph. Total variation compares vertex-group and edge group-pair proportions. Wasserstein distance compares distributions of normalized degree and local clustering. Each term blends its mean and worst part. Teacher targets indicate whether endpoints share an owner, which survives renumbering the parts. Compare partitions at similar cuts and report group retention and new isolates.
+
+\bibliography{fairsparsepart}
+\bibliographystyle{icml2027}
+\end{document}

@@ -1,0 +1,42 @@
+% Compile with pdflatex. The ICML 2027 style uses the same times package.
+\documentclass[tikz,border=1pt]{standalone}
+\usepackage{times}
+\usetikzlibrary{arrows.meta}
+\definecolor{ink}{HTML}{203646}
+\definecolor{sparse}{HTML}{195780}
+\definecolor{part}{HTML}{256657}
+\begin{document}
+\begin{tikzpicture}[x=1mm,y=1mm, text=ink, font=\fontsize{9}{10.4}\selectfont,
+  arrow/.style={-{Stealth[length=1.6mm]},draw=ink!80,line width=.55pt},
+  panel/.style={rounded corners=1mm,line width=.55pt},
+  point/.style={circle,minimum size=2mm,inner sep=0pt,fill=ink},
+  link/.style={line width=.8pt,draw=ink},lost/.style={line width=.55pt,draw=ink!55,densely dashed}]
+  \draw[panel,fill=ink!4,draw=ink!60] (1,45) rectangle (79,58);
+  % A triangle is the smallest example where the feasible edge masks differ.
+  \draw[link] (6,48)--(11,55)--(16,48)--cycle;
+  \foreach \x/\y in {6/48,11/55,16/48} \node[point] at (\x,\y) {};
+  \node[anchor=west,font=\bfseries] at (18,53.8) {One score per original edge};
+  \node[anchor=west] at (18,49.4) {Endpoint-symmetric scorer, fit per task};
+  \draw[arrow] (40,45)--(40,42.4)-|(20,39.5);
+  \draw[arrow] (40,42.4)-|(60,39.5);
+  \draw[panel,fill=sparse!6,draw=sparse] (1,13.5) rectangle (39,39.3);
+  \draw[panel,fill=part!6,draw=part] (41,13.5) rectangle (79,39.3);
+  \node[font=\bfseries,text=sparse] at (20,36.5) {Sparsification};
+  \node[font=\bfseries,text=part] at (60,36.5) {Partitioning};
+  \node at (20,32) {Keep the top $B$ edges};
+  \node at (60,32) {Fill $K$ vertex capacities};
+  \draw[link] (12,20)--(20,27)--(28,20);
+  \draw[lost] (12,20)--(28,20);
+  \foreach \x/\y in {12/20,20/27,28/20} \node[point] at (\x,\y) {};
+  \draw[draw=part!70,fill=part!12,rounded corners=1.5mm] (50,18.3) rectangle (70,21.7);
+  \draw[draw=part!70,fill=part!12] (60,27) circle[radius=1.9mm];
+  \draw[link] (52,20)--(68,20); \draw[lost] (52,20)--(60,27)--(68,20);
+  \foreach \x/\y in {52/20,60/27,68/20} \node[point] at (\x,\y) {};
+  \node at (20,16) {Example: $B=2$};
+  \node at (60,16) {Example: sizes $(2,1)$};
+  \draw[arrow] (20,13.5) -- (20,9.5);
+  \draw[arrow] (60,13.5) -- (60,9.5);
+  \draw[panel,draw=ink!60,fill=ink!4] (1,0) rectangle (79,9.3);
+  \node at (40,4.65) {Audit the fraction of neighbors retained in each group};
+\end{tikzpicture}
+\end{document}

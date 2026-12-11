@@ -1,0 +1,203 @@
+{
+  "owners": [
+    3,
+    3,
+    0,
+    1,
+    0,
+    1,
+    1,
+    2,
+    0,
+    0,
+    2,
+    3,
+    0,
+    0,
+    3,
+    3,
+    1,
+    2,
+    2,
+    2,
+    2,
+    3,
+    1,
+    1,
+    3,
+    0,
+    2,
+    3,
+    2,
+    1,
+    1,
+    2,
+    3,
+    2,
+    1,
+    2,
+    1,
+    2,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    3,
+    3,
+    1,
+    3
+  ],
+  "metrics": {
+    "node": 0.08333333333333333,
+    "edge": 0.1712372448979592,
+    "degree": 0.09070760799484197,
+    "cluster": 0.23291170634920644,
+    "cut": 0.7006802721088435,
+    "retention": 0.05762996556647343,
+    "edge_balance": 0.13636363636363635,
+    "loss": 0.8408891582383962,
+    "kept": 44,
+    "sizes": [
+      12,
+      12,
+      12,
+      12
+    ],
+    "edge_counts": [
+      12,
+      8,
+      16,
+      8
+    ],
+    "cut_count": 103,
+    "components": [
+      3,
+      5,
+      2,
+      4
+    ],
+    "original_isolates": 0,
+    "new_isolates": 5,
+    "retention_by_group": {
+      "0": 0.33883219954648525,
+      "1": 0.2812022339800118
+    },
+    "retention_support": {
+      "0": 21,
+      "1": 27
+    },
+    "lost_all_by_group": {
+      "0": 0.047619047619047616,
+      "1": 0.14814814814814814
+    },
+    "edgeless_parts": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "degree_below_two": [
+      0.25,
+      0.75,
+      0.25,
+      0.5833333333333334
+    ],
+    "mean_internal_degree": [
+      2.0,
+      1.3333333333333333,
+      2.6666666666666665,
+      1.3333333333333333
+    ],
+    "node_support": [
+      12,
+      12,
+      12,
+      12
+    ],
+    "edge_pair_support": [
+      12,
+      8,
+      16,
+      8
+    ],
+    "per_part": {
+      "node": [
+        0.020833333333333343,
+        0.10416666666666666,
+        0.0625,
+        0.0625
+      ],
+      "edge": [
+        0.19387755102040816,
+        0.09948979591836733,
+        0.15051020408163268,
+        0.15051020408163268
+      ],
+      "degree": [
+        0.07430689877498384,
+        0.05843004513217277,
+        0.11274983881366851,
+        0.029174725983236557
+      ],
+      "cluster": [
+        0.25535714285714295,
+        0.17202380952380952,
+        0.1591269841269842,
+        0.25535714285714295
+      ]
+    },
+    "unavailable": {},
+    "split": "graph",
+    "size_violations": 0
+  },
+  "backend": {
+    "backend": "pytorch",
+    "device": "cuda:0",
+    "best_epoch": 6,
+    "best_hard_score": 0.8408891582383962,
+    "best_noisy_score": 0.8317177363928702,
+    "teacher": {
+      "initial_scores": [
+        0.7903926957986225,
+        0.9306156859654411
+      ],
+      "initial_seeds": [
+        4910,
+        4911
+      ],
+      "initial_method": "ldg",
+      "objective": 0.7114441337608131,
+      "attempted": 8,
+      "accepted": 4,
+      "seconds": 0.010453633003635332,
+      "positive_rate": 0.44217684864997864
+    },
+    "affinity": "learned",
+    "checkpoint": "selected.pt",
+    "resume_checkpoint": "checkpoint.pt",
+    "best_noisy_file": "best_noisy_owners.npy"
+  },
+  "capacities": [
+    12,
+    12,
+    12,
+    12
+  ],
+  "internal_edge_ids_file": "internal_edge_ids.npy",
+  "cut_edge_ids_file": "cut_edge_ids.npy",
+  "owners_file": "owners.npy",
+  "timings": {
+    "preprocessing_s": 0.01232377698761411,
+    "solve_s": 1.138415007997537,
+    "audit_export_s": 0.03735333000076935
+  },
+  "cluster_mode": "exact",
+  "triangles": 68,
+  "fewer_edges_than_parts": false,
+  "rare_groups": [],
+  "estimated_neural_bytes": 629568,
+  "decision_sha256": "4a2451f4f041fad3c6a0d1b60d947fc60471ca4b58af72bb7b00d5ef9e9f3cad",
+  "run_dir": "visual/records/partition"
+}
