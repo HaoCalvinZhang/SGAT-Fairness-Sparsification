@@ -3,5 +3,6 @@ scipy>=1.10
 torch>=2.6
 networkx>=3
 pytest>=7
+anywidget>=0.9.13,<1  # Jupyter graph lab
 # Optional Cora loader: torch-geometric. Optional threaded motifs: numba.
 # Native METIS controls use the gpmetis executable on PATH.

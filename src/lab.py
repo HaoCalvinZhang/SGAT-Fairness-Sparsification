@@ -13,7 +13,7 @@ from .runner import execute
 from .storage import ROOT, catalog_records, public_record
 
 
-def html(live, record=None):
+def html(live, record=None, *, catalog=True):
     page = (
         LAB.read_text()
         .replace("python fairgnn.py run", "python -m src run")
@@ -48,7 +48,7 @@ def html(live, record=None):
         "(s?'Test':'Final')",
         "(f.phase==='validation_locked'?'Validation (locked)':f.phase==='test'?'Test':'Final')",
     )
-    if live:
+    if live and catalog:
         panel = """<section class="card pad" id="run-catalog"><div class="bt">
         <strong class="big">Run catalog</strong><button id="catalog-refresh">Refresh</button></div>
         <p><a href="demo/">Open the recorded GPU demo</a></p>
@@ -69,6 +69,7 @@ def html(live, record=None):
             "doc.querySelector('#embedded')?.remove();",
             "doc.querySelector('#embedded')?.remove(); doc.querySelector('#run-catalog')?.remove(); doc.querySelector('#catalog-script')?.remove();",
         )
+    if live:
         page = page.replace("const LIVE=false;", "const LIVE=true;", 1)
         page = page.replace(
             "fennel:'FENNEL · capacity constrained'",
@@ -104,7 +105,7 @@ def html(live, record=None):
     return page
 
 
-def replay(source, dest):
+def read_record(source):
     source = Path(source)
     if source.is_dir():
         source = source / "events.ndjson"
@@ -120,7 +121,11 @@ def replay(source, dest):
         or any("mask" not in f for f in frames)
     ):
         raise ValueError("a completed --trace full run is required for replay")
-    Path(dest).write_text(html(False, dict(meta=meta, frames=frames)))
+    return dict(meta=meta, frames=frames)
+
+
+def replay(source, dest):
+    Path(dest).write_text(html(False, read_record(source)))
 
 
 def browser_request(data, device, out):

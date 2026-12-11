@@ -15,6 +15,8 @@ conda activate py312
 ./visual.sh --device cuda --port 8765
 ```
 
+Using VS Code Remote SSH? Follow the [live lab start, stop, and port-forwarding guide](visual/README.md) for the OnDemand GPU and Deception login terminals.
+
 For commands in the original guide, use `python -m src` in place of `python fairgnn.py`. The first two commands fit small Karate Club graphs and print each run directory. The third starts the live graph lab on loopback. Open **http://127.0.0.1:8765/** on the server host, or forward that port over SSH from your workstation. In the existing OnDemand session the easiest option is to open [the notebook](visual/Run_in_Jupyter.ipynb), choose the **py312** kernel, and run its cells. It uses the kernel's allocated GPU and displays the interactive results inline.
 
 The live lab can run either method, compare baselines, show the original and retained edges, and replay training decisions. Select a graph, set the edge budget or number of parts, then run. Pause and seek control playback. **Open record**, **Save JSON** and **Save replay** work with small full traces. The [standalone HTML](visual/FairSparsePart.html) also opens directly from disk. Its two recording buttons play actual A100 runs. Starting a fresh experiment in the standalone file runs the smaller JavaScript simulation. The server and notebook run the Python models.
