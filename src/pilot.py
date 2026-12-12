@@ -1,6 +1,6 @@
 """Run a paired FairSparsePart pilot; freeze the validation selections before scoring test.
 
-Example: python -m src sweep --out runs/pilot1 --device cuda
+Example: python -m src sweep --out /rcfs/scratch/dass304/Fair/runs/pilot1 --device cuda
 Full controls: --suite controls --graphs blocks karate --seeds 7 13 19 --budgets .1 .3 .5 .7 --parts 2 4 8
 """
 

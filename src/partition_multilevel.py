@@ -196,10 +196,14 @@ def multilevel(g, ref, cap, cfg, device, emit, train, guard):
     cc.method = "learned"
     cc.out = out / "coarse"
     cc.out.mkdir(exist_ok=True)
+    if ref.mixing is not None:
+        # Evaluate original eligible edge and node contributions through quotient
+        # memberships, including edges contracted inside a supernode.
+        coarse.mixing_reference = ref.mixing.contracted(mapping)
     cr = Reference.build(coarse, cc)
     estimated = guard(coarse, cc, device)
 
-    constrained = any(
+    constrained = ref.mixing is not None or any(
         getattr(cfg, key, None) is not None
         for key in ("max_cut", "min_group_retention")
     )
@@ -227,6 +231,10 @@ def multilevel(g, ref, cap, cfg, device, emit, train, guard):
         )
         cc.selection_graph_hash = sig.hexdigest()
         cc.max_cut = cc.min_group_retention = None
+        cc.min_part_mixing = None
+        if ref.mixing is not None:
+            sig.update(repr(getattr(cfg, "min_part_mixing", None)).encode())
+            cc.selection_graph_hash = sig.hexdigest()
 
     def coarse_frame(epoch, metrics, decision):
         # A coarse assignment has a different vertex universe. Report stage explicitly;
@@ -291,7 +299,12 @@ def multilevel(g, ref, cap, cfg, device, emit, train, guard):
         selection_graph="lifted original graph" if constrained else "quotient",
         coarse_directory="coarse",
         estimated_coarse_neural_bytes=estimated,
-        coarse_objective="simple quotient induced discrepancies; crossing multiplicities weight decoder messages",
+        coarse_objective=(
+            "simple quotient induced discrepancies; attribute mixing uses original eligible edges "
+            "and vertices under quotient memberships; crossing multiplicities weight decoder messages"
+            if ref.mixing is not None
+            else "simple quotient induced discrepancies; crossing multiplicities weight decoder messages"
+        ),
         refinement_attempts=cfg.refine_steps,
         refinement_accepted=accepted,
         **info,

@@ -48,32 +48,30 @@ def tiny_educational(cfg, graph):
 
 
 def choose_run_path(cfg, graph, run_id):
-    small = tiny_educational(cfg, graph)
-    # A wide model or an extended trace can generate large artifacts on a tiny graph.
-    predicted_checkpoints = (
-        4 * 12 * (2 * cfg.hidden * graph.x.shape[1] + 8 * cfg.hidden**2)
-    )
-    predicted_trace = (
-        (cfg.epochs + 2) * (4 * graph.m + 8 * graph.n + 2048)
-        if cfg.trace == "full"
-        else 0
-    )
-    small = small and predicted_checkpoints + predicted_trace < MAX_REPLAY_BYTES
-    requested = Path(cfg.out).expanduser().resolve() if cfg.out else None
-    if small:
-        return requested or ROOT / "visual/runs" / run_id
-    # External destinations are intentional, e.g. a scratch sweep. Redirect paths
-    # in the source tree and preserve their subdirectory names across sweep cells.
-    if requested and not requested.is_relative_to(ROOT):
+    """Default run artifacts to scratch and keep large outputs out of the checkout."""
+    runs = scratch_root() / "runs"
+    if not cfg.out:
+        return runs / run_id
+    requested = Path(cfg.out).expanduser().resolve()
+    if not requested.is_relative_to(ROOT):
         return requested
-    if requested:
-        relative = requested.relative_to(ROOT)
-        if relative.parts[:2] == ("visual", "runs"):
-            relative = Path(*relative.parts[2:])
-        elif relative.parts[:1] == ("runs",):
-            relative = Path(*relative.parts[1:])
-        return scratch_root() / "runs" / (relative if relative.parts else run_id)
-    return scratch_root() / "runs" / run_id
+    checkpoint_bytes = 48 * (2 * cfg.hidden * graph.x.shape[1] + 8 * cfg.hidden**2)
+    if cfg.task == "sparse" and cfg.backbone == "tuned_gcn":
+        width, depth = cfg.gnn_hidden, cfg.gnn_layers
+        checkpoint_bytes += 48 * (graph.x.shape[1] * width + (depth - 1) * width**2)
+    frame_bytes = 4 * graph.m + 8 * graph.n + 2048
+    trace_bytes = (cfg.epochs + 2) * frame_bytes if cfg.trace == "full" else 0
+    if (
+        tiny_educational(cfg, graph)
+        and checkpoint_bytes + trace_bytes < MAX_REPLAY_BYTES
+    ):
+        return requested
+    relative = requested.relative_to(ROOT)
+    if relative.parts[:2] == ("visual", "runs"):
+        relative = Path(*relative.parts[2:])
+    elif relative.parts[:1] == ("runs",):
+        relative = Path(*relative.parts[1:])
+    return runs / (relative if relative.parts else run_id)
 
 
 def stage_graph(cfg, graph):
@@ -163,7 +161,13 @@ def _small_public(config, manifest, folder):
         and manifest["plan"]["m"] <= 4096
         and events.is_file()
         and events.stat().st_size <= MAX_REPLAY_BYTES
-        and manifest["status"] == "completed"
+        and (
+            manifest["status"] == "completed"
+            or (
+                config.get("task") == "partition"
+                and manifest["status"] == "no_feasible_candidate_found"
+            )
+        )
     )
 
 
@@ -174,7 +178,18 @@ def register_run(folder, *, stage_missing=False):
     manifest = json.loads((folder / "manifest.json").read_text())
     result_file = folder / "result.json"
     result = json.loads(result_file.read_text()) if result_file.is_file() else {}
-    allowed = ("acc", "dp", "eo", "eod", "kept", "cut", "retention", "size_violations")
+    allowed = (
+        "acc",
+        "dp",
+        "eo",
+        "eod",
+        "kept",
+        "cut",
+        "retention",
+        "size_violations",
+        "mixing_rate",
+        "mixing_worst_rate",
+    )
     metrics = {
         k: v
         for k, v in result.get("metrics", {}).items()
@@ -214,6 +229,16 @@ def register_run(folder, *, stage_missing=False):
         "finished_utc": timestamp,
         "replay": _small_public(cfg, manifest, folder),
     }
+    if cfg.get("mixing_target", "off") != "off":
+        entry["mixing"] = {
+            "target": cfg["mixing_target"],
+            "metric": cfg["mixing_metric"],
+            "attribute": cfg["mixing_attribute"],
+            "minimum": cfg["min_part_mixing"],
+        }
+    if cfg["task"] == "sparse":
+        entry["backbone"] = cfg.get("backbone", "gcn")
+        entry["metric_split"] = result.get("metrics_split")
     path = catalog_path()
     path.parent.mkdir(exist_ok=True, parents=True)
     with path.open("a+", encoding="utf8") as handle:

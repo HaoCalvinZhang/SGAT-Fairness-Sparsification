@@ -8,12 +8,29 @@ export default {
     const ports = new Map();
 
     function request(event) {
-      if (event.source !== frame.contentWindow || event.data?.type !== 'fair-lab-run') return;
+      if (event.source !== frame.contentWindow) return;
+      const type = event.data?.type;
+      if (type === 'fair-lab-download') {
+        const {file, name} = event.data;
+        if (!(file instanceof Blob) || typeof name !== 'string' ||
+            !/^[\w.-]+\.(html|json)$/.test(name) ||
+            !['application/json', 'text/html'].includes(file.type)) return;
+        const link = document.createElement('a');
+        link.download = name;
+        link.href = URL.createObjectURL(file);
+        el.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+        return;
+      }
+      if (type !== 'fair-lab-run' && type !== 'fair-lab-layout') return;
       const [port] = event.ports;
       if (!port) return;
       const id = crypto.randomUUID();
       ports.set(id, port);
-      model.send({ id, config: event.data.config });
+      if (type === 'fair-lab-layout') model.send({ id, layout_request: event.data.request });
+      else model.send({ id, config: event.data.config });
     }
 
     function reply(message) {

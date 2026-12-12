@@ -42,12 +42,28 @@ def test_notebook_opens_one_lab_and_honors_each_device(
     assert lab.default_device == ("cuda" if available else "cpu")
     layout = LabLayout()
     layout.feed(lab.page)
-    for control in ("fields", "graph", "method", "weights", "run", "compare", "cv"):
+    for control in (
+        "fields",
+        "graph",
+        "method",
+        "weights",
+        "run",
+        "compare",
+        "cv",
+        "layout-compute",
+    ):
         assert "disabled" not in layout.elements[control][1]
+    assert {"graph-visualizer", "layout-reset", "edge-legend"} <= layout.elements.keys()
     assert "run-catalog" not in layout.elements
     assert not list(tmp_path.glob("*/manifest.json"))
     replies = []
     monkeypatch.setattr(lab, "send", replies.append)
+    graph = {"n": 2, "edges": [[0, 1]]}
+    drawing = {"ids": [0, 1], "xy": [[0.1, 0.1], [0.9, 0.9]], "communities": 1}
+    for action, expected in [("save", drawing), ("get", drawing), ("reset", None)]:
+        request = {"action": action, "graph": graph, "layout": drawing}
+        lab._run(lab, {"id": action, "layout_request": request}, [])
+        assert replies[-1] == {"id": action, "result": {"layout": expected}}
     for device in ["cuda", "cpu"] if available else ["cpu"]:
         for task, params in (("sparse", {"B": 39}), ("partition", {"K": 3})):
             replies.clear()
@@ -94,9 +110,12 @@ def test_ondemand_widget_uses_its_parent_servers_authenticated_url(
         server = {"base_url": f"/node/a100-01/{port}/", "root_dir": str(tmp_path)}
         (tmp_path / f"jpserver-{pid}.json").write_text(json.dumps(server))
     widget = notebook_lab.NotebookLab()
-    assert widget.get_state("_esm")["_esm"] == (
-        "https://ondemand.pnl.gov/node/a100-01/40123/files/Support%20Graph/notebook_widget.js"
+    url = widget.get_state("_esm")["_esm"]
+    assert url.startswith(
+        "https://ondemand.pnl.gov/node/a100-01/40123/files/Support%20Graph/notebook_widget.js?v="
     )
+    module.write_text("export default {render() {}};")
+    assert notebook_lab.notebook_module() != url
     monkeypatch.setattr(
         notebook_lab,
         "get_ipython",

@@ -9,11 +9,13 @@ from src.predictive import SplitMetrics
 from src.sparse import (
     Classifier,
     budget_gate,
+    diffusion_targets,
     edge_budget,
     fixed_mask,
     predict_frozen,
     relaxed,
     run,
+    task_edge_prior,
 )
 
 
@@ -114,6 +116,38 @@ def test_full_candidate_gradient_and_physically_sliced_prediction():
     assert dropped.abs().max() > 0
     empty = propagate(g.x, g.edges, torch.zeros(g.m), 7)
     torch.testing.assert_close(empty, g.x)
+
+
+def test_task_prior_uses_training_endpoints_and_is_symmetric_and_chunk_invariant():
+    g = graph()
+    ids = g.train.nonzero().flatten()
+    labels = g.y[ids]
+    belief, confidence, _ = diffusion_targets(g.x, g.edges, ids, labels, 2, 5)
+    assert not confidence[ids].any()
+    torch.testing.assert_close(
+        belief[ids], torch.nn.functional.one_hot(labels, 2).to(g.x)
+    )
+    args = (ids, labels, belief)
+    prior = task_edge_prior(g.x, g.edges, *args, 5)
+    assert torch.isfinite(prior).all() and prior.std() > 0
+    reverse = task_edge_prior(g.x, g.edges.flip(0), *args, g.m)
+    torch.testing.assert_close(prior, reverse)
+    other_labels = g.y[ids].roll(3)
+    other_labels[0] = other_labels[1]
+    updated, _, _ = diffusion_targets(g.x, g.edges, ids, other_labels, 2, 5)
+    changed = task_edge_prior(g.x, g.edges, ids, other_labels, updated, 5)
+    assert not torch.allclose(prior, changed)
+
+
+def test_first_order_edge_update_and_readout_are_present_in_export(tmp_path):
+    torch.set_num_threads(1)
+    g = graph()
+    frames = []
+    run(g, cfg(tmp_path), "cpu", lambda e, m, ids: frames.append(m))
+    final = torch.load(tmp_path / "sparse_last.pt", weights_only=True)
+    assert final["model"]["scorer.edge_utility"].abs().max() > 0
+    assert frames[0]["noise_scale"] == 1 and frames[1]["noise_scale"] < 1
+    assert all(0 <= m["sampled_deployed_jaccard"] <= 1 for m in frames)
 
 
 def test_predictive_gaps_and_missing_support():

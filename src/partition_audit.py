@@ -7,6 +7,8 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import connected_components
 
+from .partition_mixing import MixingReference
+
 
 def capacities(n, k):
     if not 2 <= k <= n:
@@ -100,6 +102,7 @@ class Reference:
     degree: np.ndarray
     tri: np.ndarray | None
     cluster: np.ndarray | None
+    mixing: MixingReference | None = None
 
     @cached_property
     def degree_reference(self):
@@ -112,6 +115,7 @@ class Reference:
     @classmethod
     def build(cls, g, cfg):
         n = g.n
+        mixing = MixingReference.build(g, cfg)
         edges = g.edges.detach().cpu().numpy()
         u, v = edges
         csr = csr_matrix(
@@ -158,6 +162,7 @@ class Reference:
             degree,
             tri,
             clustering(degree, tri) if tri is not None else None,
+            mixing,
         )
 
 
@@ -181,6 +186,8 @@ def score(terms, cfg):
             raise ValueError(f"positive w_{key} has no eligible support")
         if w:
             result += w * terms[key]
+    if getattr(cfg, "mixing_target", "off") != "off":
+        result += getattr(cfg, "w_mixing", 1.0) * terms["mixing"]
     return float(result)
 
 
@@ -189,7 +196,7 @@ def constraint_rank(audit):
     return audit.get("constraint_violation", 0.0), audit["loss"]
 
 
-def constraint_report(cut, rates, cfg):
+def constraint_report(cut, rates, cfg, mixing=None):
     bounds = {}
     max_cut = getattr(cfg, "max_cut", None)
     if max_cut is not None:
@@ -203,6 +210,11 @@ def constraint_report(cut, rates, cfg):
                 "--min-group-retention needs original nonisolated vertices in each observed group"
             )
         bounds["min_group_retention"] = max(0.0, floor - min(rates.values()))
+    mixing_floor = getattr(cfg, "min_part_mixing", None)
+    if mixing_floor is not None:
+        if mixing is None:
+            raise ValueError("--min-part-mixing requires an active mixing target")
+        bounds["min_part_mixing"] = max(0.0, mixing_floor - mixing["mixing_worst_rate"])
     if not bounds:
         return {}
     violation = max(bounds.values())
@@ -214,7 +226,7 @@ def constraint_report(cut, rates, cfg):
 
 
 def hard_audit(ref, owners, k, cfg, *, details=True):
-    """Only owners and original edges determine the answer. Never reads node labels."""
+    """Audit induced edges and optional mixing of the explicitly selected attribute."""
     owners = np.asarray(owners, dtype=np.int64)
     if owners.shape != (ref.n,) or np.any(owners < 0) or np.any(owners >= k):
         raise ValueError("invalid owner vector")
@@ -287,7 +299,10 @@ def hard_audit(ref, owners, k, cfg, *, details=True):
         if kept.any()
         else None,
     )
-    terms.update(constraint_report(terms["cut"], rates, cfg))
+    mixing = ref.mixing.hard(owners, k, cfg.gamma) if ref.mixing is not None else None
+    if mixing is not None:
+        terms.update(mixing)
+    terms.update(constraint_report(terms["cut"], rates, cfg, mixing))
     terms["loss"] = score(terms, cfg)
     terms["kept"] = int(kept.sum())
     if details:
@@ -328,4 +343,8 @@ def hard_audit(ref, owners, k, cfg, *, details=True):
                 if val is None
             },
         )
+        if mixing is not None:
+            terms["per_part"]["mixing"] = [
+                row["shortfall"] for row in mixing["mixing_audit"]["per_part"]
+            ]
     return terms

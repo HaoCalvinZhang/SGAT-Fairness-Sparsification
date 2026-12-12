@@ -25,7 +25,13 @@ def verify_record(folder):
     manifest = _load(folder / "manifest.json")
     result = _load(folder / "result.json")
     cfg = resolve({"config": folder / "config.json"})
-    if manifest["status"] not in ("completed", "infeasible"):
+    diagnostic_partition = (
+        cfg.task == "partition" and manifest["status"] == "no_feasible_candidate_found"
+    )
+    if (
+        manifest["status"] not in ("completed", "infeasible")
+        and not diagnostic_partition
+    ):
         raise ValueError("evaluation requires a finalized run")
     graph_hashes = manifest["graph"]["hashes"]
     edges = np.load(folder / "canonical_edges.npy", mmap_mode="r", allow_pickle=False)

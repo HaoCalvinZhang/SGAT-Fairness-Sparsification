@@ -21,6 +21,11 @@ class SplitMetrics:
                 "split contains a class absent from the training vocabulary"
             )
         self.classes = classes
+        self.class_count = torch.bincount(self.y, minlength=classes)
+        self.represented_classes = int((self.class_count > 0).sum())
+        self.chance_balanced_acc = (
+            1.0 / self.represented_classes if self.represented_classes >= 2 else None
+        )
         self.group_ids = group_ids
         self.class_ids = [1] if classes == 2 else list(range(classes))
         self.group_count = len(group_ids)
@@ -55,9 +60,19 @@ class SplitMetrics:
         probs = F.one_hot(pred, self.classes).to(p) if hard else p
         loss = F.cross_entropy(logits, self.y, reduction="none")
         correct = (pred == self.y).to(p)
+        # Include every labeled vertex, including vertices without a group.
+        # Accumulate integer true positives before calculating class recalls.
+        balanced_acc = None
+        if self.represented_classes >= 2:
+            hits = torch.zeros_like(self.class_count).index_add_(
+                0, self.y, (pred == self.y).long()
+            )
+            recalls = hits.double() / self.class_count.clamp_min(1)
+            balanced_acc = recalls.sum() / self.represented_classes
         metrics = {
             "ce": loss.mean(),
             "acc": correct.mean(),
+            "balanced_acc": balanced_acc,
             "dp": None,
             "eo": None,
             "eod": None,
@@ -106,6 +121,8 @@ class SplitMetrics:
         report = {k: float(v) if v is not None else None for k, v in metrics.items()}
         report.update(
             count=len(self.y),
+            represented_classes=self.represented_classes,
+            chance_balanced_acc=self.chance_balanced_acc,
             min_support=self.min_support,
             excluded_unknown_group=int((~self.observed).sum()),
             group_counts=dict(
@@ -121,6 +138,8 @@ class SplitMetrics:
                 if v is None
             },
         )
+        if balanced_acc is None:
+            report["undefined"]["balanced_acc"] = "fewer than two represented classes"
         report["supported_classes"] = {
             k: sum(row[k] is not None for row in per_class.values())
             for k in ("dp", "eo", "eod")

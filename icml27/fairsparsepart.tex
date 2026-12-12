@@ -42,7 +42,7 @@ Every eligible vertex has equal weight within its group, including vertices that
 In Figure~\ref{fig:flow}, suppose the top vertex belongs to group A and the bottom two belong to B. The sparse output gives $(R_A,R_B)=(1,\tfrac12)$. The partition gives $(0,\tfrac12)$. Both have $\FR=\tfrac12$, although the group with lower retention reverses and the partition isolates a vertex. The group means reveal which vertices bear the cost.
 
 \section{Relation to prior work}
-SGS-GNN learns which edges to sample for prediction \citep{sgsgnn}. FS-GNN adds fairness to graph and model sparsification \citep{fsgnn}. In partitioning, \citet{fairpart} study how clusters represent vertex groups and edge types. We connect these questions through $\FR$ (Figure~\ref{fig:venn}).
+NeuralSparse and SGS-GNN motivate supervised edge selection \citep{neuralsparse,sgsgnn}. FS-GNN studies fair sparsification \citep{fsgnn}, and \citet{fairpart} study group and edge representation in partitions. We connect these tasks through $\FR$ (Figure~\ref{fig:venn}).
 
 \begin{figure}[!b]
 \centering\includegraphics[width=.86\columnwidth]{figures/literature.pdf}
@@ -53,32 +53,32 @@ SGS-GNN learns which edges to sample for prediction \citep{sgsgnn}. FS-GNN adds 
 
 \clearpage
 \section{Fairness at a fixed edge budget}
-Encode the original graph and score each pair of endpoint embeddings using their absolute difference and elementwise product. Reversing an edge leaves its score unchanged. During training, perturb each logit by the difference of two independent Gumbel draws and keep exactly the $B$ highest scores. To supply a gradient to edges on either side of the cutoff, solve for a common threshold $b$ such that $\sum_e \sigma((s_e-b)/\tau)=B$, where $s_e$ is the perturbed score and $\tau>0$. Use the hard mask for the forward pass and the derivative of this relaxed mask for the backward pass. The endpoints $B=0$ and $B=|E|$ have fixed masks.
+Diffuse class indicators for three steps, clamping training labels. Each vertex votes among its neighbors using the diffused labels and training-class feature prototypes. When classification is enabled, the edge prior is the log of the endpoints' summed normalized votes.
+
+Add a symmetric neural edge score and an exponential moving average of standardized, clipped $-\partial L/\partial z_e$. At epoch $t$, add $(g_1-g_0)/\sqrt{t}$ with independent Gumbel draws. Keep exactly the global top $B$ edges. Backpropagate through a sigmoid mask with a shared threshold giving total mass $B$.
 
 \begin{algorithm}[h]
 \caption{Sparsification with group fairness}
 \label{alg:sparse}
 \begin{algorithmic}[1]
 \REQUIRE Graph, features, groups, fixed data splits, budget $B$
+\STATE Compute the prior and initialize the classifier.
 \FOR{each training epoch}
-  \STATE Score the original edges and perturb the logits.
-  \STATE Keep the global top $B$ with a straight-through gate.
-  \STATE Recompute graph normalization using this mask. Predict node classes with a weighted GCN.
-  \STATE Update scorer and classifier using training cross-entropy, enabled prediction penalties and $\FR$.
-  \STATE Score a deterministic top-$B$ graph on validation nodes and retain the preferred checkpoint.
+  \STATE Add the neural score, smoothed edge utility and annealed noise to the prior. Keep the global top $B$.
+  \STATE Normalize the masked graph and predict with a GCN.
+  \STATE Update the models with the selected prediction and group losses, including $\FR$. Update edge utility.
+  \STATE Rank the deterministic mask on validation nodes.
 \ENDFOR
 \STATE Freeze the checkpoint. Export its $B$ edges and evaluate test predictions on that sparse graph.
 \end{algorithmic}
 \end{algorithm}
 
-The predictor receives original node features and the masked graph. Unit self-loops allow a vertex to keep its own features and do not count toward its edge budget. For binary classification, statistical parity compares positive prediction rates across groups. Equal opportunity compares true positive rates. The optimizer can use the corresponding group differences in predicted probabilities and a group cross-entropy penalty. Compute predictive losses on the training split. At a fixed budget, compare selected models by held-out accuracy, group prediction gaps and neighbor retention.
+\paragraph{Matched classifiers.} Compare topologies with the same classifier and training budget. Cora uses graph convolutions, ReLU, dropout and a linear readout \citep{luo2024classic}. The small-graph GCN uses a ridge-initialized readout and confidence-weighted diffusion targets.
 
+\paragraph{Selection.} Prefer above-chance validation balanced accuracy, then rank by weighted fairness and accuracy. An explicit accuracy floor takes precedence. Score test labels after selection.
 
-\paragraph{Working on one GPU.} Neighborhood aggregation and scoring can process edge blocks while retaining a single global budget. Training still touches all candidate edges. Pruning lowers the number traversed by the exported classifier. On the partition branch the dense vertex-by-part preferences grow as $|V|K$, even with streamed edge blocks.
-
-\newpage
 \section{Fairness at fixed part sizes}
-Learn one owner $c_v$ for every vertex. Edges contribute weighted messages to part preferences. Soft row and column normalization encourages target part masses $q_j$. Rounding enforces each capacity exactly. Internal edges have $z_{uv}=\mathbf{1}[c_u=c_v]$. This objective uses no node class labels.
+Learn one owner $c_v$ for every vertex. Affinity-weighted messages predict part preferences. Normalize their row and column masses and round to exact capacities $q_j$. Internal edges have $z_{uv}=\mathbf{1}[c_u=c_v]$.
 
 \begin{algorithm}[h]
 \caption{Partitioning with group fairness}
@@ -88,16 +88,17 @@ Learn one owner $c_v$ for every vertex. Edges contribute weighted messages to pa
 \STATE Set $q_j$ to near-equal sizes summing to $|V|$. Optionally build teacher co-membership targets.
 \FOR{each training epoch}
   \STATE Score edges, aggregate weighted messages and compute node preferences over parts.
-  \STATE Normalize memberships. Round in preference order, accepting proposals up to each remaining capacity.
-  \STATE Keep all edges with common owners. Evaluate the structural objective $J$ on the induced parts.
-  \STATE Use soft membership gradients to update the model, optionally adding teacher edge supervision.
-  \STATE Keep the deterministic rounding with lowest $J$ so far.
+  \STATE Normalize memberships. Accept proposals in preference order until capacities are filled.
+  \STATE Score the induced parts using $J$. Update via soft memberships and optional teacher supervision.
+  \STATE Rank hard partitions by constraint violation, then $J$.
 \ENDFOR
 \STATE Export owners, internal edges and cut edges.
 \end{algorithmic}
 \end{algorithm}
 
-The objective $J$ combines the cut fraction, $\FR$ and four discrepancies between each part and the whole graph. Total variation compares vertex-group and edge group-pair proportions. Wasserstein distance compares distributions of normalized degree and local clustering. Each term blends its mean and worst part. Teacher targets indicate whether endpoints share an owner, which survives renumbering the parts. Compare partitions at similar cuts and report group retention and new isolates.
+The objective $J$ combines cut, $\FR$, total variation in group and edge-type proportions, and Wasserstein distances for normalized degree and clustering. Part-wise errors blend their mean and maximum.
+
+\paragraph{Optional mixing target.} Use observed groups or training labels. Within part $j$, $r_j$ measures equal endpoint values for homophily or unequal values for heterophily. Average over eligible edges, or compute the desired neighbor fraction per supported vertex and average over vertices \citep{platonov}. Add $\lambda[(1-\gamma)\operatorname{mean}_j(1-r_j)+\gamma\max_j(1-r_j)]$ to $J$. Unsupported parts incur unit error. Report support, rates and any per-part minimum.
 
 \bibliography{fairsparsepart}
 \bibliographystyle{icml2027}

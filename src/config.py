@@ -6,6 +6,11 @@ import math
 from pathlib import Path
 
 SPARSE = ("learned", "random", "knn", "mst", "full", "frozen")
+BACKBONES = ("gcn", "tuned_gcn")
+CORA_GRAPHS = ("cora", "cora-custom", "cora-tunedgnn")
+MIXING_TARGETS = ("off", "homophily", "heterophily")
+MIXING_METRICS = ("edge", "node")
+MIXING_ATTRIBUTES = ("group", "train_label")
 PARTITION = (
     "learned",
     "metis",
@@ -34,6 +39,7 @@ WEIGHTS = {
         cut=0.5,
         retention=0.5,
         edge_balance=0.0,
+        mixing=1.0,
     ),
 }
 ALIASES = {"sp": "dp", "eopp": "eo", "eodds": "eod", "fs_ce": "cegap"}
@@ -43,6 +49,36 @@ def arguments(p):
     """Suppress parser defaults so JSON fields can be overridden individually."""
     p.add_argument("--config", type=Path)
     p.add_argument("--task", choices=list(WEIGHTS))
+    p.add_argument("--sparse-policy", choices=["task_guided", "gumbel"])
+    p.add_argument(
+        "--backbone", choices=BACKBONES, help="classifier used on the selected edges"
+    )
+    p.add_argument(
+        "--gnn-hidden", type=int, help="hidden width of the tuned GCN classifier"
+    )
+    p.add_argument(
+        "--gnn-layers", type=int, help="graph convolution depth of the tuned GCN"
+    )
+    p.add_argument(
+        "--mixing-target",
+        choices=MIXING_TARGETS,
+        help="within-part preference for matching or differing endpoint attributes",
+    )
+    p.add_argument(
+        "--mixing-metric",
+        choices=MIXING_METRICS,
+        help="weight each eligible internal edge or each supported node equally",
+    )
+    p.add_argument(
+        "--mixing-attribute",
+        choices=MIXING_ATTRIBUTES,
+        help="use observed groups or explicitly opt into training class labels",
+    )
+    p.add_argument(
+        "--min-part-mixing",
+        type=float,
+        help="prioritize partitions meeting this target rate in every part (0 to 1)",
+    )
     for name in ("graph", "method", "out", "resume", "frozen_from"):
         p.add_argument("--" + name.replace("_", "-"))
     for name in (
@@ -66,6 +102,7 @@ def arguments(p):
         "attachment",
         "patience",
         "log_every",
+        "frame_every",
         "coarse_nodes",
         "candidate_parts",
         "refine_steps",
@@ -111,6 +148,7 @@ DEFAULTS = dict(
     task="sparse",
     graph="blocks",
     method="learned",
+    sparse_policy="task_guided",
     device="auto",
     out=None,
     resume=None,
@@ -140,6 +178,7 @@ DEFAULTS = dict(
     attachment=2,
     patience=0,
     log_every=1,
+    frame_every=1,
     degree=12.0,
     hs=0.7,
     hy=0.65,
@@ -167,6 +206,15 @@ DEFAULTS = dict(
 )
 
 
+def replay_epoch(cfg, epoch):
+    """Retain one graph frame per frame_every logged epochs, starting with the first."""
+    interval = getattr(cfg, "log_every", 1)
+    return (
+        epoch % interval == 0
+        and (epoch // interval - 1) % getattr(cfg, "frame_every", 1) == 0
+    )
+
+
 def resolve(fields):
     fields = dict(fields)
     path = fields.pop("config", None)
@@ -178,17 +226,82 @@ def resolve(fields):
                     raise ValueError(f"duplicate weight {key} and alias {alias}")
                 layer["w_" + key] = layer.pop("w_" + alias)
     opts = {**base, **fields}
+    if (
+        "method" in fields
+        and fields["method"] != "learned"
+        and "sparse_policy" not in fields
+    ):
+        opts.pop("sparse_policy", None)
     if "budget" in fields and "edges" not in fields:
         opts["edges"] = None
     if "edges" in fields and "budget" not in fields:
         opts["budget"] = None
     task = opts.get("task", "sparse")
     defaults = {**DEFAULTS, **{"w_" + k: v for k, v in WEIGHTS[task].items()}}
+    if task == "sparse":
+        # Old materialized configs have the complete legacy optimizer settings.
+        # Short user-authored configs should receive the same defaults as the CLI.
+        materialized = {
+            "schema_version",
+            "task",
+            "epochs",
+            "hidden",
+            "dropout",
+            "weight_decay",
+            "chunk_size",
+            "temperature",
+        }
+        old_record = "backbone" not in opts and (
+            materialized.issubset(base)
+            or materialized.issubset(fields)
+            or (
+                path is not None
+                and Path(path).name == "config.json"
+                and Path(path).with_name("manifest.json").is_file()
+            )
+        )
+        new_cora = opts.get("graph") in CORA_GRAPHS and not (
+            old_record or opts.get("resume")
+        )
+        backbone = opts.get("backbone", "tuned_gcn" if new_cora else "gcn")
+        if backbone not in BACKBONES:
+            raise ValueError("unknown sparse classifier backbone")
+        defaults.update(backbone=backbone, gnn_hidden=512, gnn_layers=3)
+        if backbone == "tuned_gcn":
+            defaults.update(epochs=500, lr=0.001, dropout=0.7, weight_decay=0.0005)
+            if opts.get("graph") == "cora":
+                defaults.update(gnn_hidden=256, lr=0.003, dropout=0.5)
+    if task == "partition":
+        defaults.update(
+            mixing_target="off",
+            mixing_metric="edge",
+            mixing_attribute="group",
+            min_part_mixing=None,
+        )
     if opts.keys() - defaults.keys():
         raise ValueError(
             f"unrecognized or inapplicable settings: {sorted(opts.keys() - defaults.keys())}"
         )
     d = argparse.Namespace(**(defaults | opts))
+    if task == "sparse" and any(
+        type(v) is not int or v < 1 for v in (d.gnn_hidden, d.gnn_layers)
+    ):
+        raise ValueError("gnn_hidden and gnn_layers must be positive integers")
+    if task == "partition":
+        if (
+            d.mixing_target not in MIXING_TARGETS
+            or d.mixing_metric not in MIXING_METRICS
+            or d.mixing_attribute not in MIXING_ATTRIBUTES
+        ):
+            raise ValueError("invalid partition mixing target, metric or attribute")
+        if d.min_part_mixing is not None and (
+            d.mixing_target == "off"
+            or type(d.min_part_mixing) not in (float, int)
+            or not 0 <= d.min_part_mixing <= 1
+        ):
+            raise ValueError(
+                "--min-part-mixing requires an active mixing target and a minimum in [0,1]"
+            )
     if d.schema_version != 1 or d.method not in (
         SPARSE if task == "sparse" else PARTITION
     ):
@@ -199,6 +312,10 @@ def resolve(fields):
         "full",
     ):
         raise ValueError("invalid device or trace mode")
+    if d.sparse_policy not in ("task_guided", "gumbel") or (
+        d.sparse_policy == "gumbel" and (d.task != "sparse" or d.method != "learned")
+    ):
+        raise ValueError("--sparse-policy gumbel requires learned sparsification")
     for k in (
         "seed",
         "parts",
@@ -206,6 +323,7 @@ def resolve(fields):
         "hidden",
         "chunk_size",
         "log_every",
+        "frame_every",
         "knn_k",
         "teacher_seeds",
         "sinkhorn_iters",
@@ -246,7 +364,11 @@ def resolve(fields):
             raise ValueError(f"{k} must be finite")
         if k.startswith("w_") and (type(v) not in (int, float) or v < 0):
             raise ValueError(f"{k} requires a nonnegative weight")
-    if not any(getattr(d, "w_" + key) > 0 for key in WEIGHTS[task]):
+    if not any(
+        getattr(d, "w_" + key) > 0
+        for key in WEIGHTS[task]
+        if key != "mixing" or d.mixing_target != "off"
+    ):
         raise ValueError("select at least one positive objective weight")
     if d.budget is not None and (d.edges is not None or not 0 <= d.budget <= 1):
         raise ValueError("specify either --budget in [0,1] or --edges")

@@ -2,6 +2,7 @@
 
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,6 +14,7 @@ from traitlets import Unicode
 
 from .data import BUILTINS
 from .lab import browser_request, html, replay
+from .layouts import layout_request
 from .runner import execute
 from .storage import ROOT
 
@@ -40,7 +42,8 @@ def notebook_module():
     if not server["base_url"].startswith("/node/"):
         return WIDGET_MODULE.read_text()
     path = WIDGET_MODULE.resolve().relative_to(Path(server["root_dir"]).resolve())
-    return f"{ONDEMAND_ORIGIN}{server['base_url'].rstrip('/')}/files/{quote(path.as_posix())}"
+    version = sha256(WIDGET_MODULE.read_bytes()).hexdigest()[:12]
+    return f"{ONDEMAND_ORIGIN}{server['base_url'].rstrip('/')}/files/{quote(path.as_posix())}?v={version}"
 
 
 def notebook_device():
@@ -63,7 +66,7 @@ class NotebookLab(anywidget.AnyWidget):
     _esm = Unicode().tag(sync=True)
     page = Unicode().tag(sync=True)
 
-    def __init__(self, *, graph="karate", epochs=12, seed=7, settings=None):
+    def __init__(self, *, graph="karate", epochs=None, seed=7, settings=None):
         self.default_device = notebook_device()
         initial = json.dumps(
             {
@@ -78,6 +81,7 @@ class NotebookLab(anywidget.AnyWidget):
         client = (ROOT / "visual/notebook_lab.js").read_text()
         page = (
             html(True, catalog=False)
+            .replace("<head>", '<head><meta name="fair-lab-kernel" data-notebook>', 1)
             .replace(
                 "if(LIVE)await remote(c)",
                 "if(window.runInNotebook)await window.runInNotebook(c);else if(LIVE)await remote(c)",
@@ -85,11 +89,6 @@ class NotebookLab(anywidget.AnyWidget):
             .replace(
                 "LIVE?'PyTorch · auto':'Offline · CPU'",
                 "LIVE?'PyTorch · '+($('notebook-device')?.value||'auto'):'Offline · CPU'",
-            )
-            .replace(
-                "doc.querySelector('#embedded')?.remove();",
-                "doc.querySelector('#embedded')?.remove();"
-                "doc.querySelectorAll('[data-notebook]').forEach(e=>e.remove());",
             )
         )
         super().__init__(
@@ -106,6 +105,10 @@ class NotebookLab(anywidget.AnyWidget):
     def _run(self, widget, request, buffers):
         request_id = request["id"]
         try:
+            if "layout_request" in request:
+                result = layout_request(request["layout_request"])
+                self.send({"id": request_id, "result": result})
+                return
             data = request["config"]
             device = data["device"]
             if device not in ("cuda", "cpu") or (

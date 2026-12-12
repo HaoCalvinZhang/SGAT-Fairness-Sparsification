@@ -10,7 +10,10 @@
       for (const row of rows) {
         const item = document.createElement('details');
         const title = document.createElement('summary');
-        title.textContent = [row.graph, row.task, row.method, row.status].join(' · ');
+        const description = [row.graph, row.task, row.method];
+        if (row.task === 'sparse') description.push(row.backbone === 'tuned_gcn' ? 'Tuned GCN' : 'Legacy GCN');
+        if (row.mixing) description.push(row.mixing.metric + ' ' + row.mixing.target, row.mixing.attribute);
+        title.textContent = [...description, row.status].join(' · ');
         item.append(title);
         const size = document.createElement('p');
         size.textContent = row.nodes.toLocaleString() + ' nodes · ' + row.edges.toLocaleString() + ' original edges';
@@ -23,8 +26,9 @@
           item.append(line);
         }
         const stats = document.createElement('p');
-        stats.textContent = Object.entries(row.metrics).filter(([,v]) => v !== null)
+        const metricText = Object.entries(row.metrics).filter(([,v]) => v !== null)
           .map(([k,v]) => k + ' ' + Number(v.toFixed(4))).join(' · ');
+        stats.textContent = row.metric_split ? row.metric_split+' · '+metricText : metricText;
         item.append(stats);
         if (row.replay) {
           const open = document.createElement('button');

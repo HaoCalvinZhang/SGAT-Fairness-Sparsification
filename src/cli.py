@@ -20,7 +20,7 @@ def main(argv=None):
     p.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     p.add_argument(
         "--out",
-        help="optional run parent; by default small recordings go in visual/runs",
+        help="parent for new runs (default: FAIRSPARSEPART_SCRATCH/runs)",
     )
     p = sub.add_parser(
         "catalog", help="list registered runs or index existing run directories"
@@ -117,6 +117,10 @@ def main(argv=None):
         methods = args.pop("methods", None)
         if command == "resume" and not args.get("resume"):
             parser.error("resume requires --resume CHECKPOINT")
+        if args.get("resume") and "config" not in args:
+            saved_config = Path(args["resume"]).with_name("config.json")
+            if saved_config.is_file():
+                args["config"] = saved_config
         # A recorded run stores the path it used. Replay into a fresh directory
         # by default; an explicit --out still receives the runner's no-clobber check.
         if args.get("config") and (args["config"].parent / "manifest.json").is_file():

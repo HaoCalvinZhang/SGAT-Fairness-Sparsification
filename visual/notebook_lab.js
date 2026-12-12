@@ -17,23 +17,35 @@
   $('blurb').after(folder);
 
   $('graph').value = initial.graph;
-  $('epochs').value = initial.epochs;
   $('seed').value = initial.seed;
+  const seeded = new Set();
   function configureTask(name) {
     mode(name);
     const options = initial.settings[name] || {};
-    const fields = {method: 'method', parts: 'parts', teacher_steps: 'teacher'};
+    if ($('graph').value === initial.graph && !seeded.has(name)) {
+      labBackbone.seed(options, initial.epochs);
+      seeded.add(name);
+    }
+    const fields = {method: 'method', parts: 'parts', teacher_steps: 'teacher', sparse_policy: 'sparsePolicy',
+                    mixing_target:'mixing_target', mixing_metric:'mixing_metric',
+                    mixing_attribute:'mixing_attribute', min_part_mixing:'min_part_mixing'};
     for (const [key, value] of Object.entries(options)) {
       if (key === 'budget') $('budget').value = Math.round(100 * value);
       else if (key.startsWith('w_') && $(key)) {
         $(key).value = value;
-        $(key).oninput();
+        $(key).oninput?.();
       } else if (fields[key]) $(fields[key]).value = value;
     }
     change();
   }
   for (const name of ['sparse', 'partition']) $(name).onclick = () => configureTask(name);
   configureTask('sparse');
+
+  // Let the host notebook own the download URL. A sandboxed output has an
+  // opaque origin, and portal browsers can discard downloads created there.
+  window.downloadInNotebook = (file, name) => {
+    parent.postMessage({type: 'fair-lab-download', file, name}, '*');
+  };
 
   // Feed the kernel's events into the same graph, metrics and replay functions
   // as the HTTP lab. The transferred port belongs to just this experiment.

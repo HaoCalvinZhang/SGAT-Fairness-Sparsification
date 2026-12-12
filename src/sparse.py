@@ -14,7 +14,9 @@ from torch import nn
 from torch.nn import functional as F
 
 from .common import EdgeScorer, propagate, retention
+from .config import replay_epoch
 from .predictive import SplitMetrics
+from .tuned_gcn import TunedGCN, fixed_operator
 
 
 def relaxed(scores, budget, temperature):
@@ -40,7 +42,14 @@ def relaxed(scores, budget, temperature):
 
 
 def budget_gate(
-    logits, budget, temperature, *, training, generator=None, diagnostics=None
+    logits,
+    budget,
+    temperature,
+    *,
+    training,
+    generator=None,
+    diagnostics=None,
+    noise_scale=1.0,
 ):
     scores = logits if logits.dtype == torch.float64 else logits.float()
     m = scores.numel()
@@ -61,7 +70,7 @@ def budget_gate(
             (2, m), generator=generator, device=scores.device, dtype=scores.dtype
         )
         gumbels = -torch.log(-torch.log(uniforms.clamp(eps, 1 - eps)))
-        scores = scores + (gumbels[1] - gumbels[0])
+        scores = scores + noise_scale * (gumbels[1] - gumbels[0])
     with torch.no_grad():
         boundary = torch.kthvalue(scores, m - budget + 1).values
         above, tie = scores > boundary, scores == boundary
@@ -76,6 +85,75 @@ def budget_gate(
                 unsaturated=((soft > 1e-6) & (soft < 1 - 1e-6)).sum(),
             )
     return hard + (soft - soft.detach())
+
+
+@torch.no_grad()
+def diffusion_targets(x, edges, train_nodes, train_labels, classes, chunk_size):
+    """Clamped train-label diffusion and confidence for unlabeled nodes."""
+    seed = F.one_hot(train_labels, classes).to(x)
+    belief = x.new_zeros((len(x), classes))
+    belief[train_nodes] = seed
+    unit = x.new_ones(edges.shape[1])
+    width = min(chunk_size, max(1, 2**20 // max(x.shape[1], classes)))
+    for _ in range(3):
+        belief = propagate(belief, edges, unit, width)
+        belief[train_nodes] = seed
+    mass = belief.sum(1, keepdim=True)
+    frequency = seed.mean(0)
+    belief = torch.where(mass > 0, belief / mass.clamp_min(1e-12), frequency)
+    # Trust the teacher only to the extent that observed train edges are more
+    # homophilic than their endpoint class frequencies would predict by chance.
+    labels = train_nodes.new_full((len(x),), -1)
+    labels[train_nodes] = train_labels
+    u, v = edges
+    known = (labels[u] >= 0) & (labels[v] >= 0)
+    a, b = labels[u[known]], labels[v[known]]
+    strength = 0.0
+    if len(a):
+        counts = a.bincount(minlength=classes) + b.bincount(minlength=classes)
+        chance = (counts.to(x) / counts.sum()).square().sum()
+        agreement = (a == b).to(x).mean()
+        strength = float(
+            ((agreement - chance) / (1 - chance).clamp_min(1e-6)).clamp(0, 1)
+        )
+    entropy = -(belief * belief.clamp_min(1e-12).log()).sum(1)
+    confidence = (1 - entropy / math.log(classes)).clamp(0, 1)
+    confidence *= (mass.squeeze(1) > 0) & (labels < 0)
+    confidence *= strength / (labels < 0).sum().clamp_min(1)
+    return belief, confidence, strength
+
+
+@torch.no_grad()
+def task_edge_prior(x, edges, train_nodes, train_labels, belief, chunk_size):
+    """Give each endpoint a vote for neighbors carrying task-relevant features."""
+    classes = belief.shape[1]
+    width = min(chunk_size, max(1, 2**20 // max(x.shape[1], classes)))
+    # Estimate which source-node features could carry a useful class message.
+    # Work in node blocks, including when the labeled subset is large.
+    center = x.mean(0)
+    scale = x.std(0, unbiased=False).clamp_min(1e-6)
+    prototypes = x.new_zeros((classes, x.shape[1]))
+    for ids, labels in zip(train_nodes.split(width), train_labels.split(width)):
+        prototypes.index_add_(0, labels, (x[ids] - center) / scale)
+    prototypes = F.normalize(prototypes, dim=1)
+    evidence = torch.empty_like(belief)
+    for begin in range(0, len(x), width):
+        features = (x[begin : begin + width] - center) / scale
+        evidence[begin : begin + width] = (features @ prototypes.T).softmax(1)
+    prior = x.new_empty(edges.shape[1])
+    for begin in range(0, edges.shape[1], width):
+        u, v = edges[:, begin : begin + width]
+        agreement = (belief[u] * belief[v]).sum(1)
+        message = (
+            (belief[u] * evidence[v]).sum(1) + (belief[v] * evidence[u]).sum(1)
+        ) / 2
+        prior[begin : begin + width] = agreement + 2 * message
+    # Each endpoint nominates neighbors. With equal affinities this reduces to
+    # the inverse-degree sampling prior, retaining support near low-degree nodes.
+    affinity = prior.exp()
+    u, v = edges
+    total = x.new_zeros(len(x)).index_add_(0, u, affinity).index_add_(0, v, affinity)
+    return (affinity * (total[u].reciprocal() + total[v].reciprocal())).log()
 
 
 def _components(n, edges):
@@ -175,6 +253,33 @@ class Classifier(nn.Module):
         h = F.dropout(h, self.dropout, self.training)
         return propagate(self.second(h), edges, weight, chunk_size) + self.bias
 
+    @torch.no_grad()
+    def initialize_readout(self, x, edges, train, chunk):
+        """Ridge fit the output layer on sparse-graph messages from training nodes."""
+        weight = x.new_ones(edges.shape[1])
+        h = propagate(self.first(x), edges, weight, chunk).relu()
+        h = propagate(h, edges, weight, chunk)
+        width = h.shape[1]
+        gram = h.new_zeros((width, width), dtype=torch.float64)
+        rhs = gram.new_zeros((width, self.bias.numel()))
+        mean = gram.new_zeros(width)
+        for ids, labels in zip(train.ids.split(chunk), train.y.split(chunk)):
+            features = h[ids].double()
+            gram.addmm_(features.T, features)
+            rhs.index_add_(1, labels, features.T)
+            mean += features.sum(0)
+        count = len(train.ids)
+        frequency = train.y.bincount(minlength=len(self.bias)).double() / count
+        mean /= count
+        gram -= count * torch.outer(mean, mean)
+        rhs -= count * torch.outer(mean, frequency)
+        # Scale the ridge penalty to the average hidden-feature energy.
+        ridge = (0.1 * gram.diagonal().mean()).clamp_min(1e-6)
+        gram.diagonal().add_(ridge)
+        coef = torch.linalg.solve(gram, rhs)
+        self.second.weight.copy_(coef.T)
+        self.bias.copy_(frequency - mean @ coef)
+
 
 def edge_budget(cfg, m):
     count = getattr(cfg, "edges", None)
@@ -239,13 +344,25 @@ def predict_frozen(g, checkpoint, device="cpu", chunk_size=65536):
         for k, v in state["model"].items()
         if k.startswith("classifier.")
     }
-    classifier = Classifier(
-        g.x.shape[1], identity["hidden"], weights["bias"].numel(), 0.0
-    )
+    tuned = identity.get("backbone", "gcn") == "tuned_gcn"
+    if tuned:
+        classifier = TunedGCN(
+            g.x.shape[1],
+            identity["gnn_hidden"],
+            weights["readout.bias"].numel(),
+            0.0,
+            identity["gnn_layers"],
+        )
+    else:
+        classifier = Classifier(
+            g.x.shape[1], identity["hidden"], weights["bias"].numel(), 0.0
+        )
     classifier.load_state_dict(weights)
     classifier.to(device).eval()
     x = g.x.to(device)
     edges = g.edges[:, ids].to(device)
+    if tuned:
+        return classifier.forward_fixed(x, fixed_operator(x, edges))
     return classifier(x, edges, x.new_ones(edges.shape[1]), chunk_size)
 
 
@@ -301,16 +418,71 @@ def run(g, cfg, device, emit):
         )
     out = Path(cfg.out)
     out.mkdir(parents=True, exist_ok=True)
+    resumed = None
+    if getattr(cfg, "resume", None):
+        source = out / "sparse_last.pt" if cfg.resume is True else Path(cfg.resume)
+        resumed = torch.load(source, map_location="cpu", weights_only=True)
+    # Old optimizer checkpoints continue with the stochastic policy they fitted.
+    policy = getattr(cfg, "sparse_policy", "task_guided")
+    supervised_gate = (
+        learned
+        and policy == "task_guided"
+        and (resumed is None or "gate_version" in resumed["identity"])
+    )
+    backbone = getattr(cfg, "backbone", "gcn")
+    if backbone not in ("gcn", "tuned_gcn"):
+        raise ValueError("backbone must be gcn or tuned_gcn")
+    tuned = backbone == "tuned_gcn"
+    use_teacher = (
+        not tuned
+        and weights["ce"] > 0
+        and (resumed is None or "diffusion_teacher" in resumed["identity"])
+    )
+    if use_teacher or (supervised_gate and weights["ce"]):
+        belief, confidence, strength = diffusion_targets(
+            x, edges, train.ids, train.y, classes, cfg.chunk_size
+        )
     torch.manual_seed(cfg.seed)
     noise = torch.Generator(device=device).manual_seed(cfg.seed + 101)
     dropout = getattr(cfg, "dropout", 0.3)
-    model = nn.ModuleDict(
-        {"classifier": Classifier(x.shape[1], cfg.hidden, classes, dropout)}
+    if tuned:
+        classifier = TunedGCN(
+            x.shape[1], cfg.gnn_hidden, classes, dropout, cfg.gnn_layers
+        )
+    else:
+        classifier = Classifier(x.shape[1], cfg.hidden, classes, dropout)
+    model = nn.ModuleDict({"classifier": classifier})
+    construction = {"method": cfg.method, "backbone": backbone}
+    if tuned:
+        construction.update(gnn_hidden=cfg.gnn_hidden, gnn_layers=cfg.gnn_layers)
+    construction["readout_initialization"] = (
+        "training ridge regression"
+        if not tuned
+        and weights["ce"]
+        and (resumed is None or "selection_version" in resumed["identity"])
+        else "linear initialization"
     )
-    construction = {"method": cfg.method}
+    if use_teacher:
+        construction["diffusion_teacher_strength"] = strength
     if learned:
         model["scorer"] = EdgeScorer(x.shape[1], cfg.hidden)
+        if supervised_gate:
+            model["scorer"].register_buffer("edge_utility", x.new_zeros(g.m))
         fixed = None
+        prior = None
+        if supervised_gate and weights["ce"]:
+            prior = task_edge_prior(
+                x, edges, train.ids, train.y, belief, cfg.chunk_size
+            )
+        construction.update(
+            edge_prior="degree-normalized training label and feature affinity"
+            if prior is not None
+            else "none",
+            sampling_noise="inverse square root epoch"
+            if supervised_gate
+            else "constant",
+            marginal_edge_updates=supervised_gate,
+        )
     elif cfg.method == "frozen":
         if not getattr(cfg, "frozen_from", None):
             raise ValueError("frozen method requires a sparse_best.pt checkpoint")
@@ -365,6 +537,9 @@ def run(g, cfg, device, emit):
     patience = getattr(cfg, "patience", 0)
     active_edges = edges[:, fixed.bool()] if fixed is not None else None
     fixed_weights = x.new_ones(budget) if fixed is not None else None
+    fixed_graph = (
+        fixed_operator(x, active_edges) if tuned and active_edges is not None else None
+    )
     tau_start = cfg.temperature
     tau_end = getattr(cfg, "temperature_end", None)
     tau_end = tau_start if tau_end is None else tau_end
@@ -391,10 +566,27 @@ def run(g, cfg, device, emit):
         "frozen_ids": construction.get("edge_id_hash"),
     }
     stale = 0
+    # Checkpoints created before the nontrivial-prediction guard retain their
+    # original ranking tuple, including when training continues for more epochs.
+    if resumed is None or "selection_version" in resumed["identity"]:
+        identity["selection_version"] = 2
+    use_ce_tiebreak = (
+        identity.get("selection_version") == 2 and floor is None and weights["ce"] > 0
+    )
+    guard_active = use_ce_tiebreak and val.chance_balanced_acc is not None
     previous = None
-    if getattr(cfg, "resume", None):
-        source = out / "sparse_last.pt" if cfg.resume is True else Path(cfg.resume)
-        state = torch.load(source, map_location="cpu", weights_only=True)
+    if supervised_gate:
+        identity["gate_version"] = 2
+    if learned and (resumed is None or "sparse_policy" in resumed["identity"]):
+        identity["sparse_policy"] = policy
+    if use_teacher:
+        identity["diffusion_teacher"] = 1
+    if tuned:
+        identity.update(
+            backbone=backbone, gnn_hidden=cfg.gnn_hidden, gnn_layers=cfg.gnn_layers
+        )
+    if resumed is not None:
+        state = resumed
         if identity != state["identity"]:
             raise ValueError(
                 "sparse checkpoint and graph/configuration fingerprints differ"
@@ -420,7 +612,18 @@ def run(g, cfg, device, emit):
         return metrics
 
     def scores():
-        return model["scorer"](x, edges, cfg.chunk_size)
+        residual = model["scorer"](x, edges, cfg.chunk_size)
+        if supervised_gate:
+            residual = residual + model["scorer"].edge_utility
+        return residual if prior is None else prior + residual
+
+    def classify_fixed(active, weight):
+        if tuned:
+            graph = (
+                fixed_graph if fixed_graph is not None else fixed_operator(x, active)
+            )
+            return classifier.forward_fixed(x, graph)
+        return classifier(x, active, weight, cfg.chunk_size)
 
     def inference():
         mask = (
@@ -430,13 +633,27 @@ def run(g, cfg, device, emit):
         )
         active = edges[:, mask.bool()] if learned else active_edges
         weights = x.new_ones(active.shape[1]) if learned else fixed_weights
-        logits = model["classifier"](x, active, weights, cfg.chunk_size)
+        logits = classify_fixed(active, weights)
         return mask, logits
+
+    if not tuned and resumed is None and weights["ce"]:
+        with torch.no_grad():
+            initial_edges = (
+                edges[
+                    :, budget_gate(scores(), budget, tau_start, training=False).bool()
+                ]
+                if learned
+                else active_edges
+            )
+            model["classifier"].initialize_readout(
+                x, initial_edges, train, cfg.chunk_size
+            )
 
     for epoch in range(start, epochs + 1):
         model.train()
         tau = tau_start * (tau_end / tau_start) ** ((epoch - 1) / max(epochs - 1, 1))
         diagnostic = {}
+        noise_scale = epoch**-0.5 if supervised_gate else 1.0
         mask = (
             budget_gate(
                 scores(),
@@ -445,14 +662,17 @@ def run(g, cfg, device, emit):
                 training=True,
                 generator=noise,
                 diagnostics=diagnostic,
+                noise_scale=noise_scale,
             )
             if learned
             else fixed
         )
         if learned:
+            if supervised_gate:
+                mask.retain_grad()
             logits = model["classifier"](x, edges, mask, cfg.chunk_size)
         else:
-            logits = model["classifier"](x, active_edges, fixed_weights, cfg.chunk_size)
+            logits = classify_fixed(active_edges, fixed_weights)
         soft = value(mask, train.evaluate(logits, hard=False))
         missing = [key for key, w in weights.items() if w and soft[key] is None]
         if missing:
@@ -460,10 +680,24 @@ def run(g, cfg, device, emit):
                 f"active training losses lack group/outcome support: {', '.join(missing)}; disable their weights or supply supported groups"
             )
         loss = sum(w * soft[key] for key, w in weights.items() if w)
+        if use_teacher and strength > 0:
+            teacher_ce = -(
+                (F.log_softmax(logits, 1) * belief).sum(1) * confidence
+            ).sum()
+            loss = loss + weights["ce"] * teacher_ce
+            diagnostic["diffusion_teacher_ce"] = teacher_ce.detach()
         if not torch.isfinite(loss):
             raise FloatingPointError("sparse training loss is nonfinite")
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        if supervised_gate and mask.grad is not None:
+            # At fixed cardinality, the first-order cost of swapping edges i,j
+            # is grad[j] - grad[i]. Keep a smoothed ranking of those marginal costs.
+            with torch.no_grad():
+                gain = -mask.grad
+                gain = gain - gain.mean()
+                gain /= gain.square().mean().sqrt().clamp_min(1e-12)
+                model["scorer"].edge_utility.lerp_(gain.clamp(-4, 4), 0.25)
         if learned:
             gradients = [
                 p.grad.detach().abs()
@@ -478,13 +712,33 @@ def run(g, cfg, device, emit):
                 if gradients
                 else 0.0
             )
-        nn.utils.clip_grad_norm_(model.parameters(), 2.0, error_if_nonfinite=True)
+        if tuned:
+            # The upstream Cora classifier uses Adam without gradient clipping.
+            # Its gradients are still checked before any parameter update.
+            nn.utils.get_total_norm(
+                [p.grad for p in classifier.parameters() if p.grad is not None],
+                error_if_nonfinite=True,
+            )
+            if learned:
+                nn.utils.clip_grad_norm_(
+                    model["scorer"].parameters(), 2.0, error_if_nonfinite=True
+                )
+        else:
+            nn.utils.clip_grad_norm_(model.parameters(), 2.0, error_if_nonfinite=True)
         optimizer.step()
         model.eval()
         with torch.no_grad():
             hard, logits = inference()
             if int(hard.sum(dtype=torch.int64)) != budget:
                 raise RuntimeError("global edge count mismatch")
+            if learned:
+                sampled = mask.detach().bool()
+                deployed = hard.bool()
+                diagnostic.update(
+                    noise_scale=noise_scale,
+                    sampled_deployed_jaccard=(sampled & deployed).sum()
+                    / (sampled | deployed).sum().clamp_min(1),
+                )
             metrics = value(hard, val.evaluate(logits, hard=True))
             acc = float(metrics["acc"])
             max_val_acc = max(max_val_acc, acc)
@@ -500,8 +754,16 @@ def run(g, cfg, device, emit):
                 rank = (
                     fair - weights["ce"] * acc,
                     -acc if predictive_trained else 0.0,
-                    epoch,
                 )
+                if guard_active:
+                    above_chance = (
+                        float(metrics["balanced_acc"]) > val.chance_balanced_acc
+                    )
+                    rank = (not above_chance, *rank)
+                    diagnostic["validation_above_chance"] = above_chance
+                if use_ce_tiebreak:
+                    rank = (*rank, float(metrics["ce"]))
+                rank = (*rank, epoch)
             elif acc >= floor:
                 rank = (0, fair, -acc, epoch)
             else:
@@ -536,7 +798,9 @@ def run(g, cfg, device, emit):
             emit(
                 epoch,
                 record,
-                hard.nonzero().flatten().tolist() if cfg.trace == "full" else None,
+                hard.nonzero().flatten().tolist()
+                if cfg.trace == "full" and replay_epoch(cfg, epoch)
+                else None,
             )
         if (
             epoch % max(1, getattr(cfg, "checkpoint_interval", 10)) == 0
@@ -619,6 +883,13 @@ def run(g, cfg, device, emit):
         "retention_audit": audit,
         "construction": construction,
         "selection_epoch": best["epoch"],
+        "selection_version": identity.get("selection_version", 1),
+        "validation_guard_active": guard_active,
+        "validation_above_chance": (
+            reports["validation"]["balanced_acc"] > val.chance_balanced_acc
+            if guard_active
+            else None
+        ),
         "validation_accuracy_floor": floor,
         "best_attainable_validation_accuracy": max_val_acc,
         "unavailable_validation_terms": sorted(unavailable_val),

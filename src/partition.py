@@ -65,7 +65,7 @@ def deterministic_partition(device, method):
         torch.use_deterministic_algorithms(previous, warn_only=warn_only)
 
 
-def _signature(g, cfg):
+def _signature(g, cfg, ref=None):
     stable = (
         "method",
         "parts",
@@ -95,6 +95,24 @@ def _signature(g, cfg):
     for key in ("max_cut", "min_group_retention", "selection_graph_hash"):
         if getattr(cfg, key, None) is not None:
             signature.update(repr((key, getattr(cfg, key))).encode())
+    if getattr(cfg, "mixing_target", "off") != "off":
+        mixing = ref.mixing if ref is not None else Reference.build(g, cfg).mixing
+        signature.update(
+            repr(
+                (
+                    mixing.target,
+                    mixing.metric,
+                    mixing.attribute,
+                    getattr(cfg, "w_mixing", 1.0),
+                    getattr(cfg, "min_part_mixing", None),
+                )
+            ).encode()
+        )
+        for values in (mixing.edges, mixing.equal, mixing.mapping):
+            if values is not None:
+                signature.update(
+                    memoryview(np.ascontiguousarray(values).reshape(-1)).cast("B")
+                )
     for value in (g.edges, g.x, g.group, getattr(g, "multiplicity", None)):
         if value is None:
             continue
@@ -176,6 +194,7 @@ def _train(g, ref, cap_cpu, cfg, device, emit, selection_audit=None):
     if (
         cfg.method != "teacher_only"
         and cfg.method != "gap_style"
+        and not (ref.mixing is not None and getattr(cfg, "w_mixing", 1.0))
         and not any(
             getattr(cfg, "w_" + key, 0.0)
             for key in (
@@ -208,7 +227,7 @@ def _train(g, ref, cap_cpu, cfg, device, emit, selection_audit=None):
     multiplicity = getattr(g, "multiplicity", None)
     if multiplicity is not None:
         multiplicity = multiplicity.to(device)
-    signature = _signature(g, cfg)
+    signature = _signature(g, cfg, ref)
     if cfg.resume:
         path = (
             Path(cfg.out) / "checkpoint.pt" if cfg.resume is True else Path(cfg.resume)
@@ -271,7 +290,7 @@ def _train(g, ref, cap_cpu, cfg, device, emit, selection_audit=None):
             mask, _ = obj.memberships(q)
             loss = F.binary_cross_entropy(mask.clamp(1e-6, 1 - 1e-6), target)
         else:
-            loss, _ = obj(p)
+            loss, _ = obj(p, mixing_soft=q)
         if target is not None:
             loss = loss + cfg.teacher_weight * F.binary_cross_entropy_with_logits(
                 edge_logits, target
@@ -436,7 +455,7 @@ def run(g, cfg, device, emit):
 
 
 def _run(g, cfg, device, emit):
-    """Fit the configured partitioner. No class labels or split information are consulted."""
+    """Fit a structural partition; train labels enter only under train_label mixing."""
     cfg = copy.copy(cfg)
     defaults = {
         "teacher_seeds": 2,
@@ -550,6 +569,7 @@ def _run(g, cfg, device, emit):
             {
                 "max_cut": getattr(cfg, "max_cut", None),
                 "min_group_retention": getattr(cfg, "min_group_retention", None),
+                "min_part_mixing": getattr(cfg, "min_part_mixing", None),
                 "smallest_observed_violation": metrics["constraint_violation"],
                 "candidate_scope": (
                     "deterministic lifted checkpoints and subsequent fine refinements"

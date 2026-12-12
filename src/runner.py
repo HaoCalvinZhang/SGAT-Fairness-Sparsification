@@ -14,7 +14,7 @@ import uuid
 import numpy as np
 import torch
 
-from .config import WEIGHTS
+from .config import CORA_GRAPHS, WEIGHTS, replay_epoch
 from .data import BUILTINS, ROOT, digest, fixtures, load_graph
 from .sparse import edge_budget
 from .storage import choose_run_path, register_run, stage_graph
@@ -47,6 +47,8 @@ def browser_config(cfg, g):
         method=cfg.method,
         seed=cfg.seed,
         epochs=cfg.epochs,
+        log_every=cfg.log_every,
+        frame_every=cfg.frame_every,
         lr=cfg.lr,
         temperature=cfg.temperature,
         device=cfg.device,
@@ -54,8 +56,25 @@ def browser_config(cfg, g):
     )
     if cfg.task == "sparse":
         c.update(B=edge_budget(cfg, g.m), kNN=cfg.knn_k)
+        c.update(
+            backbone=cfg.backbone, dropout=cfg.dropout, weight_decay=cfg.weight_decay
+        )
+        if cfg.backbone == "tuned_gcn":
+            c.update(gnn_hidden=cfg.gnn_hidden, gnn_layers=cfg.gnn_layers)
+        if cfg.method == "learned":
+            # Older resumed checkpoints can retain their original gate policy.
+            key = "requested_sparse_policy" if cfg.resume else "sparse_policy"
+            c[key] = cfg.sparse_policy
     else:
-        c.update(K=cfg.parts, gamma=cfg.gamma, teacher_steps=cfg.teacher_steps)
+        c.update(
+            K=cfg.parts,
+            gamma=cfg.gamma,
+            teacher_steps=cfg.teacher_steps,
+            mixing_target=cfg.mixing_target,
+            mixing_metric=cfg.mixing_metric,
+            mixing_attribute=cfg.mixing_attribute,
+            min_part_mixing=cfg.min_part_mixing,
+        )
     return c
 
 
@@ -113,11 +132,24 @@ def plan(cfg, g, device):
     if cfg.task == "sparse" and g.y is not None:
         classes = int(g.y[g.train].max()) + 1 if bool(g.train.any()) else 0
         estimate += 32 * g.n * classes
+        if cfg.backbone == "tuned_gcn":
+            width, layers = cfg.gnn_hidden, cfg.gnn_layers
+            # Parameters, gradients, Adam moments and full-batch layer activations.
+            estimate += 16 * (
+                g.x.shape[1] * width + (layers - 1) * width**2 + width * classes
+            )
+            estimate += 20 * g.n * width * layers + 24 * block * width
+        elif cfg.w_acc > 0:
+            # Double-precision readout fit and its temporary hidden-feature rows.
+            estimate += 8 * (2 * cfg.hidden**2 + min(g.n, cfg.chunk_size) * cfg.hidden)
+        if cfg.method == "learned" and cfg.sparse_policy == "task_guided":
+            # The task prior and moving-average edge utility persist during fitting.
+            estimate += 8 * g.m
     if cfg.trace == "full" and (
         g.n > 3000
         or g.m > 12000
         or cfg.epochs > 500
-        or cfg.graph not in (*BUILTINS, "cora", "cora-custom")
+        or cfg.graph not in (*BUILTINS, *CORA_GRAPHS)
     ):
         raise ValueError(
             "full traces are limited to public demo graphs ≤3000 nodes, ≤12000 edges and ≤500 epochs; use summary"
@@ -246,6 +278,8 @@ def execute(cfg, sink=None):
             for k, v in flat.items():
                 if isinstance(v, (int, float)) or v is None:
                     writer.writerow([epoch, phase, k, v])
+            if cfg.trace == "full" and not done and not replay_epoch(cfg, epoch):
+                return
             message = dict(
                 kind="frame",
                 epoch=epoch,
@@ -313,7 +347,10 @@ def execute(cfg, sink=None):
             status = result.get("status", "completed")
             epoch = int(
                 result.get(
-                    "selection_epoch", result.get("backend", {}).get("best_epoch", 0)
+                    "selection_epoch",
+                    result.get(
+                        "best_epoch", result.get("backend", {}).get("best_epoch", 0)
+                    ),
                 )
                 or 0
             )

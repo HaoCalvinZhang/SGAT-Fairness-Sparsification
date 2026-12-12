@@ -6,6 +6,7 @@ from torch import nn
 from torch.utils.checkpoint import checkpoint
 
 from .common import EdgeScorer, propagate, retention
+from .partition_mixing import MixingObjective
 
 
 def sinkhorn(logits, capacities, temperature, rounds):
@@ -167,6 +168,11 @@ class InducedObjective:
             self.group[self.group >= 0], minlength=self.groups
         )
         self.chunk = cfg.chunk_size
+        self.mixing = (
+            MixingObjective(ref.mixing, self.chunk, len(cap), edges.device)
+            if ref.mixing is not None
+            else None
+        )
 
     def memberships(self, p):
         masks = []
@@ -185,7 +191,7 @@ class InducedObjective:
             hist = hist + block_hist
         return torch.cat(masks) if masks else p.new_empty(0), hist
 
-    def __call__(self, p):
+    def __call__(self, p, mixing_soft=None):
         cfg = self.cfg
         mask, hist = self.memberships(p)
         kept = hist.sum(0)
@@ -250,9 +256,11 @@ class InducedObjective:
                 )
         terms["degree"] = self.aggregate(torch.stack(ds))
         terms["cluster"] = self.aggregate(torch.stack(cs)) if cs else None
+        if self.mixing is not None:
+            terms["mixing"] = self.aggregate(self.mixing(p, mixing_soft))
         loss = p.sum() * 0
         for key, value in terms.items():
-            w = getattr(cfg, "w_" + key, 0.0)
+            w = getattr(cfg, "w_" + key, 1.0 if key == "mixing" else 0.0)
             if w and value is None:
                 raise ValueError(f"positive w_{key} has no eligible support")
             if w:

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 import torch
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / "Resource/FairGNN_Lab.html"
 BUILTINS = ("blocks", "karate", "hubs", "ring", "star")
 CORA_DIGEST = "1ac38ca581468b1c24a6a14ca30f735f384ff8c643b781c657c3d476e382413f"
+_CORA_LOAD_LOCK = Lock()
 
 
 @lru_cache(maxsize=1)
@@ -208,7 +210,21 @@ def from_tables(folder):
     )
 
 
-def cora(custom):
+def tunedgnn_cora_split(y):
+    """Reproduce medium_graph/class_rand_splits at seed 123, without changing training RNG."""
+    gen = torch.Generator().manual_seed(123)
+    train, remainder = [], []
+    for label in y.unique(sorted=True):
+        ids = torch.where(y == label)[0]
+        shuffled = ids[torch.randperm(len(ids), generator=gen)]
+        train.append(shuffled[:20])
+        remainder.append(shuffled[20:])
+    rest = torch.cat(remainder)
+    rest = rest[torch.randperm(len(rest), generator=gen)]
+    return [torch.cat(train).numpy(), rest[:500].numpy(), rest[500:1500].numpy()]
+
+
+def cora(custom, *, tunedgnn=False):
     # Only this pinned, known PyG fixture is accepted as a torch serialization.
     from torch_geometric.data import Data
 
@@ -225,13 +241,21 @@ def cora(custom):
         raise ValueError(
             "Cora needs the verified Planetoid data.pt cache (see README) or a local NPZ adapter"
         )
-    with torch.serialization.safe_globals([Data]):
+    # safe_globals modifies a process-wide set shared by concurrent lab requests.
+    with _CORA_LOAD_LOCK, torch.serialization.safe_globals([Data]):
         d = torch.load(path, map_location="cpu", weights_only=True)[0]
     u, v = d["edge_index"].numpy()
     group = (np.bincount(u, minlength=len(d["x"])) >= 4).astype(np.int64)
     splits = [d[k + "_mask"].numpy() for k in ("train", "val", "test")]
+    split_name = "Planetoid public split."
     if custom:
         splits = stratified(group, d["y"].numpy(), 31415)
+        split_name = "fixed custom stratified split."
+    elif tunedgnn:
+        splits = tunedgnn_cora_split(d["y"])
+        split_name = (
+            "tunedGNN random-class split (seed 123, 20 train vertices per class)."
+        )
     return bundle(
         d["x"],
         u,
@@ -239,8 +263,7 @@ def cora(custom):
         group,
         d["y"],
         splits,
-        description="Cora structural group: original degree ≥4; "
-        + ("fixed custom stratified split." if custom else "Planetoid public split."),
+        description="Cora structural group: original degree ≥4; " + split_name,
     )
 
 
@@ -270,8 +293,8 @@ def _load(cfg):
             [d[k] for k in ("train", "val", "test")],
             description=d["desc"],
         )
-    if cfg.graph in ("cora", "cora-custom"):
-        return cora(cfg.graph == "cora-custom")
+    if cfg.graph in ("cora", "cora-custom", "cora-tunedgnn"):
+        return cora(cfg.graph == "cora-custom", tunedgnn=cfg.graph == "cora-tunedgnn")
     if cfg.graph == "blocks" and cfg.nodes:
         u, v, s, y, x = generate_graph(
             cfg.nodes,

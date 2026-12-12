@@ -61,3 +61,44 @@ If SSH reports `Address already in use` for **18765**, check its health first. Y
 The notebook uses the `anywidget` extension included in the project requirements. If the output says **No version of module anywidget is registered**, refresh the entire JupyterLab browser tab so it loads the extension, then rerun the **Interactive lab** cell. If you reopened the notebook with a new kernel, select **Run All Cells**.
 
 If an older run shows **Failed to fetch dynamically imported module: blob:https://ondemand.pnl.gov/**, choose **Kernel → Restart Kernel and Run All Cells** once. The updated notebook code loads the lab's JavaScript through the active OnDemand session's authenticated HTTPS files route. Restarting the kernel keeps the Slurm allocation.
+
+## Graph Visualizer
+
+Open **Graph Visualizer** below the graph and select **Compute**. You can do this before training, after a run or while inspecting a replay. In JupyterLab, use **Kernel → Restart Kernel and Run All Cells** to load an updated checkout into an existing session.
+
+* **Positions.** The initial view uses the supplied coordinates. Compute detects communities on the original undirected graph, places the communities in 2D, and refines nearby node positions using their edges. The layout uses topology alone. Node colors continue to identify the group or predicted partition shown in the legend. [Louvain community detection](https://arxiv.org/abs/0803.0476) · [Fruchterman–Reingold graph drawing](https://doi.org/10.1002/spe.4380211102)
+* **Large graphs.** The lab draws up to 320 original nodes. It allocates display slots by community size and selects neighboring vertices within communities. On Cora, all 2,708 nodes and 5,278 edges inform the layout. The computed view contains 320 nodes and 524 edges between them. Model fitting and metrics use the complete input graph.
+* **Save and reset.** Compute automatically saves the node IDs and positions for this topology. They carry across methods, epochs and tasks. The notebook and live server share the `layouts/` directory under `FAIRSPARSEPART_SCRATCH` (default `/rcfs/scratch/dass304/Fair`). The standalone HTML stores layouts in the browser that opened the file. **Reset** clears the saved drawing for the current graph and restores its original view.
+* **Read the edges.** Solid lines show retained edges in sparsification and internal edges in partitioning. Rust-colored dashed lines show removed or cut edges. Toggle **Show removed** to hide or reveal them. **Original** shows the input edges at the same positions. Hover a node to see its ID, group and retained/original neighbor counts.
+
+**Save replay** includes the computed positions in the downloaded HTML. You can open it offline and scrub the recorded frames. [Example Cora replay from the A100 notebook](/rcfs/scratch/dass304/Fair/cora-visualizer-fc1ioz7p/cora-replay.html) · [Preview image](/rcfs/scratch/dass304/Fair/cora-visualizer-fc1ioz7p/cora-retained-and-removed.png)
+
+## View or run structural fairness partitioning
+
+In the live lab or notebook, select **Partition → Method → Structural fairness partitioning**. Adjust the **Structural fairness weights** and click **Run experiment** to fit the balanced GNN. **Compare methods** includes the same configuration alongside the partition baselines.
+
+For each part to favor a particular neighbor relationship, use **Within-part mixing target** in the left panel.
+
+1. Choose **High homophily (same value)** or **High heterophily (different values)**. Choose **Node group** or **Training class label** as the attribute. For Karate these correspond to degree stratum and club membership, respectively.
+2. Choose **Edge-weighted** to give eligible internal edges equal weight, or **Node-weighted** to give each supported vertex equal weight. Adjust **Mixing weight** to trade the target against the other objectives. Optionally enter a **Minimum target rate in every part**, such as `0.70`.
+3. Click **Run experiment**. The per-part table reports the achieved rate, eligible internal edges and supported nodes. **No support** means the part has no internal edge joining two vertices with known values. If a minimum was requested, the audit reports whether every part met it.
+
+Saved examples from the A100 show the same Karate graph partitioned both ways. [Edge homophily replay](/rcfs/scratch/dass304/Fair/partition-mixing-sh0ve49g/karate_learned_homophily_edge/replay.html) · [Node heterophily replay](/rcfs/scratch/dass304/Fair/partition-mixing-sh0ve49g/karate_learned_heterophily_node/replay.html)
+
+Open [FairSparsePart.html](FairSparsePart.html) directly, or use `/demo/`, to replay the bundled GPU runs. **Recorded GPU partitioning** opens the saved PyTorch run. In this standalone file, **Partition → Structural fairness partitioning (balanced swaps) → Run experiment** starts the small JavaScript solver on your browser’s CPU.
+
+## Compare supervised sparsifiers
+
+In the live lab or notebook, **Input graph** offers **Cora (public split)** and **Cora (tunedGNN split)**. Both use the same 2,708 nodes and 5,278 undirected edges. The public split uses Planetoid's masks. The tunedGNN split uses the upstream seed-123 masks. Each has 140 training, 500 validation and 1,000 test nodes. The graph layout follows the topology across the two choices. The model trains and the comparison table groups results by the selected split.
+
+To run the tunedGNN full-graph comparison in Jupyter, choose **Cora (tunedGNN split) → Sparsify → Full graph · reference**, leave **Classifier backbone** at **Dataset default**, click **Set accuracy-only weights**, then **Run experiment**. Each run uses the displayed seed. In the notebook settings cell, `graph = "cora-tunedgnn"` opens the same split and `graph = "cora"` opens the public split.
+
+With seed 7, the full-graph test accuracy was **85.1%** on the tunedGNN split and **78.6%** on the public split, each with its own preset. Across seeds 7, 13, 23, 37 and 53, the means were **84.94%** and **80.44%**, respectively. The [project README](../README.md) gives the benchmark protocol.
+
+**Training settings → Classifier backbone** selects the model trained on each sparse method's retained edges. **Dataset default** selects **Tuned GCN** on either Cora split and **Legacy two-layer GCN** on the smaller graphs. Select a model explicitly to compare architectures on the same split. The run header and comparison table identify the classifier used in each fit.
+
+The public Cora preset uses three 256-channel layers, dropout 0.5, learning rate 0.003, weight decay 0.0005 and 500 epochs. The tunedGNN split uses three 512-channel layers, dropout 0.7, learning rate 0.001, weight decay 0.0005 and 500 epochs. Explicitly selecting **Tuned GCN** on another bundled graph also uses this upstream configuration. You can edit each setting. Changing the classifier preserves the current fairness weights. **Set accuracy-only weights** sets classification to one and the fairness penalties to zero. In the notebook, `epochs = None` uses the model preset, and a numeric value sets the epoch count for the initial graph. The standalone HTML replays saved PyTorch runs and uses its browser logistic readout for new local sparsification runs.
+
+In the notebook or live lab, choose **Sparsify** and the **Learned** method. Expand **Training settings → Sparse edge policy**. **Plain Gumbel (no task prior)** uses the downstream-trained edge scorer. **Task-guided (default)** also uses the training-label prior, individual edge loss gradients and a decreasing sampling-noise scale. Both run the common supervised classifier on the device you selected.
+
+To reproduce the Karate comparison, select **Zachary Karate Club**, set **Edge budget** to **50%** (39 edges) and **Epochs** to **40**. Run each learned policy once; their names appear separately in the comparison table. **Compare methods** runs the chosen learned policy and the baselines. The [project README](../README.md#matched-sparsification-results) gives the five-seed results and the exact protocol. The bundled standalone file replays historical A100 runs and offers its original JavaScript demonstration.
