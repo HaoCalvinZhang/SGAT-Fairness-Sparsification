@@ -21,6 +21,7 @@ $('save').onclick = () => {
 
 $('savePage').onclick = () => {
   const page = document.documentElement.cloneNode(true);
+  page.querySelector('#partition-boundaries').toggleAttribute('checked', $('partition-boundaries').checked);
   page.querySelectorAll('#embedded, #run-catalog, #catalog-script, [data-notebook]').forEach(el => el.remove());
   const labScript = page.querySelector('script:not([type="application/json"])');
   labScript.textContent = labScript.textContent.replace('const LIVE=true;', 'const LIVE=false;');

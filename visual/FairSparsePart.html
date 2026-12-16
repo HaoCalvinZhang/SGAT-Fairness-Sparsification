@@ -10,6 +10,7 @@ header{background:#153737;color:white}.bar,main,.intro{max-width:1500px;margin:a
 #layout-summary{font-weight:400;margin-inline-start:.5rem}.visualizer-actions{gap:10px;margin-top:8px;flex-wrap:wrap}
 .edge-key{display:inline-block;vertical-align:middle;width:20px;border-top:2px solid #537976;margin-right:4px}
 .edge-key.removed{border-top:2px dashed #bf442b}
+.graph-options{flex-wrap:wrap;row-gap:5px}
 </style></head><body>
 <header><div class="bar"><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 8 17 4 27 15 20 28 6 23Z M6 8 20 28 M27 15 6 23" stroke="#8cd6bf" fill="none" stroke-width="1.6"/><g fill="#a2eed2"><circle cx="6" cy="8" r="4"/><circle cx="17" cy="4" r="3"/><circle cx="27" cy="15" r="4"/><circle cx="20" cy="28" r="3.4"/><circle cx="6" cy="23" r="3"/></g></svg> FairSparsePart <b>Graph Lab</b></div><div class="btns"><span id="device" class="tag"></span><button id="load">Open record</button><button id="save" disabled>Save JSON ↓</button><button id="savePage" disabled>Save replay ↓</button><input hidden type="file" id="file" accept=".json,.ndjson"></div></div></header>
 <div class="intro"><h1>FairSparsePart experiments</h1>
@@ -20,7 +21,8 @@ header{background:#153737;color:white}.bar,main,.intro{max-width:1500px;margin:a
 <label class="field">Input graph<select id="graph"></select></label>
 <label class="field">Method<select id="method"></select></label>
 <div id="bud" class="field span"><div class="bt"><label for="budget">Edge budget</label><b id="percent"></b></div><input type="range" id="budget" min="0" max="100" value="50"><div class="tiny" id="edgecount"></div></div>
-<label class="field" hidden id="partsLab">Number of parts<select id="parts"><option>2</option><option selected>3</option><option>4</option><option>6</option></select></label>
+<label class="field" hidden id="partsLab">Number of parts (2–16)<input type="number" id="parts" min="2" max="16" step="1" value="3" required>
+<span class="tiny" id="parts-note" hidden>Offline METIS is available only for 2, 3, 4 or 6 parts. Comparisons skip it for other counts.</span></label>
 <label class="field" hidden id="knnLab">Neighbors per node<input id="knn" type="number" min="1" max="64" value="3"></label>
 <div class="pair span"><label class="field" id="epochLab">Epochs<input type="number" id="epochs" min="1" max="500" value="40"></label><label class="field">Run seed<input type="number" id="seed" min="0" max="2147483647" value="7"></label></div>
 </div><div class="line pad"><div class="bt"><div class="htext" id="weight-title">Objective weights</div><button class="link" id="reset">Reset</button></div><div class="tiny" id="weighthelp"></div><div id="weights"></div></div>
@@ -47,7 +49,10 @@ header{background:#153737;color:white}.bar,main,.intro{max-width:1500px;margin:a
 <div class="plot"><canvas id="cv" aria-label="Network view showing retained and cut edges"></canvas><div id="tip" hidden></div></div>
 <div class="bt tools"><div id="legend" class="row legend"></div><div class="row legend" id="edge-legend" aria-label="Edge types" hidden>
 <span><i class="edge-key" aria-hidden="true"></i><span id="edge-kept-label">Retained edge</span></span>
-<span id="removed-edge-key"><i class="edge-key removed" aria-hidden="true"></i><span id="edge-removed-label">Removed edge</span></span></div><div class="row"><label><input type="checkbox" id="faint" checked> Show removed</label><label><input type="checkbox" id="original"> Original</label></div></div>
+<span id="removed-edge-key"><i class="edge-key removed" aria-hidden="true"></i><span id="edge-removed-label">Removed edge</span></span></div><div class="row graph-options">
+<label id="partition-boundaries-label" hidden title="Nearby nodes in the same part share an outline. One part can have several regions.">
+<input type="checkbox" id="partition-boundaries" checked> Partition boundaries</label>
+<label><input type="checkbox" id="faint" checked> Show removed</label><label><input type="checkbox" id="original"> Original</label></div></div>
 <div class="row play"><button id="play" disabled>Replay</button><input type="range" id="seek" aria-label="Recorded frame" min="0" max="0" value="0" disabled><span id="steps" class="tiny">0 / 0</span><select id="speed" aria-label="Playback speed"><option value="280">0.5×</option><option selected value="135">1×</option><option value="45">3×</option><option value="0">Fast</option></select></div>
 <div class="pad tiny" id="runinfo"></div></div>
 <div class="small"><div class="card pad"><div class="bt"><span class="htext">Training trace</span><select id="metric" aria-label="Metric"></select></div><div class="chart"><canvas id="chart" aria-label="Metric by frame"></canvas></div><div id="foot" class="tiny"></div></div>
@@ -513,7 +518,7 @@ globalThis.FairEngine = (() => {
 
 const $=id=>document.getElementById(id), text=(id,s)=>$(id).textContent=s, el=(tag,s)=>{let x=document.createElement(tag);x.textContent=s;return x};
 const fmt=(x,n=3)=>Number.isFinite(x)?x.toFixed(n):'—',pct=x=>Number.isFinite(x)?(x*100).toFixed(1)+'%':'—';
-const colors=['#286ba2','#de8432','#068974','#9255b5','#ce5461','#9d8829','#48567a','#3c979a'];
+const colors=['#286ba2','#de8432','#068974','#9255b5','#ce5461','#9d8829','#48567a','#3c979a','#b7428c','#68953a','#875337','#5577cc','#d45523','#715b95','#137aaf','#50565e'];
 const methodTitles={teacher:'Teacher',teacher_only:'Imitation only',fair_swap:'Fair swaps',metis_multi:'METIS multi-constraint',gap_style:'GNN cut control',stratified_ldg:'Stratified LDG',learned:'FairGNN',random:'Random',knn:'k-NN',mst:'MST / forest',full:'Full graph',metis:'METIS',metis_rb:'METIS RB',stratified:'Stratified',cut:'Region growing',ldg:'LDG',fennel:'FENNEL'};
 const names={mixing:'Mixing shortfall',mixing_rate:'Mean target rate',mixing_worst_rate:'Worst target rate',acc:'Accuracy',dp:'DP / ΔSP',eo:'ΔEO',eod:'Equalized odds',cegap:'Group CE gap',retention:'Retention gap',node:'Node TV',edge:'Edge TV',degree:'Degree W₁',cluster:'Clustering W₁',cut:'Cut fraction',loss:'Objective',kept:'Retained',worst_acc:'Worst accuracy',ce:'Cross-entropy'};
 const hints={acc:'Classification cross-entropy in training. Accuracy in the results.',dp:'Statistical parity equals demographic parity. Compare positive prediction rates.',eo:'Equal opportunity gap in true positive rates.',eod:'Maximum of the true and false positive rate gaps.',cegap:'Mean absolute deviation of group cross-entropy from total cross-entropy. FS-GNN Eq. 3.',retention:'Gap in average fraction of original neighbors retained by each group. Isolates excluded.',node:'Total variation of group proportions.',edge:'Total variation of the three group-pair frequencies. An edgeless part incurs 1.',degree:'Wasserstein distance for degree divided by possible neighbors.',cluster:'Wasserstein distance between local clustering distributions.',cut:'Fraction of original edges crossing parts.'};
@@ -563,7 +568,9 @@ function config(method=$('method').value){
   let c={task,graph:g,method,seed:val('seed'),epochs:val('epochs'),weights:w,lr:val('lr'),temperature:val('tau'),device:'auto'};
   if(LIVE)labBackbone.config(c);
   if(task==='sparse'){c.B=method==='full'?m:Math.floor(m*val('budget')/100);c.kNN=val('knn')}
-  else{c.K=val('parts');c.gamma=val('gamma');c.teacher_steps=LIVE&&method==='learned'?val('teacher'):0}
+  else{const parts=$('parts');
+    if(!parts.checkValidity())throw Error('Enter a whole number of parts from 2 to '+parts.max+'.');
+    c.K=parts.valueAsNumber;c.gamma=val('gamma');c.teacher_steps=LIVE&&method==='learned'?val('teacher'):0}
   partitionMixingConfig(c);return c;
 }
 function cli(c){
@@ -576,6 +583,11 @@ function change(){
   $('budget').disabled=full;
   text('weighthelp',s?'Zero switches a term off.':partitionWeightHelp(m));
   text('percent',(full?100:$('budget').value)+'%');
+  if(!LIVE&&!s){
+    const missing=$('parts').checkValidity() && !BANK[g].metis[$('parts').valueAsNumber];
+    $('parts-note').hidden=!missing;
+    $('method').querySelector('option[value="metis"]').disabled=missing;
+  }
   let c;try{c=config()}catch{return}
   let M=BANK[g]?.m||5278,N=BANK[g]?.n||2708;
   text('edgecount',c.B+' of '+M+' edges retained'+(m==='mst'&&c.B<N-1&&!coraSplitLabel(g)?' · forest only':''));
@@ -640,11 +652,14 @@ function drawGraph(){
   if(!active)return;
   let [pen,w,h]=ctx('cv'),g=active.meta.graph,f=active.frames[idx],show=$('original').checked;
   const view=graphVisualizer.view(g);g=view.graph;
-  graphVisualizer.edgeLegend(f,active.meta.cfg.task==='partition',show);
+  const isPartition=active.meta.cfg.task==='partition';
+  graphVisualizer.edgeLegend(f,isPartition,show);
+  const boundaries=partitionBoundaries.enabled(isPartition,f,show);
   if(!view.ids.length){points=[];pen.textAlign='center';pen.font='14px sans-serif';pen.fillStyle='#56726c';pen.fillText('Compute a layout or run to load Cora',w/2,h/2);return}
   const part=show?null:f?.part,placed={},deg=Array(g.n).fill(0),d=Array(g.n).fill(0);
   let gap=g.n>200?15:25,ww=w-2*gap,hh=h-2*gap;
   points=view.xy.map(([x,y],i)=>placed[view.ids[i]]={x:gap+x*ww,y:gap+y*hh,id:view.ids[i]});
+  if(boundaries)partitionBoundaries.draw(pen,points,view,w,h,part);
   for(let pass=0;pass<2;pass++){
     g.edges.forEach(([u,v],e)=>{
       const on=show||!Array.isArray(f?.mask)||!!f.mask[e];
@@ -751,6 +766,10 @@ async function go(multi){
   if(busy)return;stopReplay();infoError();paused=false;canceled=false;
   try{
     let all=multi?Object.keys(opts[task]):[$('method').value];
+    if(!LIVE && task==='partition' && !$('parts-note').hidden){
+      if(multi) all=all.filter(k=>k!=='metis');
+      else if(all[0]==='metis') throw Error('Choose another method or a cached METIS part count.');
+    }
     let inputs=all.map(k=>config(k));disable(true);await graphVisualizer.ready();
     if(window.innerWidth<730)$('network').scrollIntoView({behavior:'smooth'});
     for(let c of inputs){
@@ -799,6 +818,7 @@ $('save').onclick = () => {
 
 $('savePage').onclick = () => {
   const page = document.documentElement.cloneNode(true);
+  page.querySelector('#partition-boundaries').toggleAttribute('checked', $('partition-boundaries').checked);
   page.querySelectorAll('#embedded, #run-catalog, #catalog-script, [data-notebook]').forEach(el => el.remove());
   const labScript = page.querySelector('script:not([type="application/json"])');
   labScript.textContent = labScript.textContent.replace('const LIVE=true;', 'const LIVE=false;');
@@ -1450,6 +1470,122 @@ const graphVisualizer = (() => {
     return portable;
   }
   return {select, view, edgeLegend, recordForExport, ready: () => current?.pending};
+})();
+
+// Cut a convex polygon along a line, retaining the nonpositive side. Each
+// vertex records which neighbor lies across its incoming edge, if any.
+function clipCell(vertices, side, neighbor = null) {
+  if (!vertices.length) return vertices;
+  const clipped = [];
+  let a = vertices.at(-1), da = side(a);
+  for (const b of vertices) {
+    const db = side(b);
+    if ((da <= 0) !== (db <= 0)) {
+      const t = da / (da - db);
+      clipped.push({x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y),
+        neighbor: da <= 0 ? b.neighbor : neighbor});
+    }
+    if (db <= 0) clipped.push(b);
+    a = b;
+    da = db;
+  }
+  return clipped;
+}
+
+// A visible node owns only the nearby area closer to it than to any other
+// visible node. Clipping the disks keeps distant islands of a part separate.
+function partitionCells(points, w, h) {
+  if (!points.length) return [];
+  const spacing = points.map(p => {
+    let nearest = Infinity;
+    for (const q of points) {
+      const d2 = (p.x - q.x) ** 2 + (p.y - q.y) ** 2;
+      if (d2 > 0) nearest = Math.min(nearest, d2);
+    }
+    return Math.sqrt(nearest);
+  }).sort((a, b) => a - b);
+  const radius = Math.max(points.length > 160 ? 9 : 17,
+    Math.min(40, spacing[Math.floor(spacing.length / 2)]));
+  const disk = Array.from({length: 40}, (_, i) => {
+    const angle = 2 * Math.PI * i / 40;
+    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+  });
+
+  return points.map(p => {
+    let vertices = disk.map(([x, y]) => ({x: p.x + x, y: p.y + y, neighbor: null}));
+    // Close contours just inside the canvas without moving the graph.
+    if (p.x - radius < 2) vertices = clipCell(vertices, v => 2 - v.x);
+    if (p.y - radius < 2) vertices = clipCell(vertices, v => 2 - v.y);
+    if (p.x + radius > w - 2) vertices = clipCell(vertices, v => v.x - w + 2);
+    if (p.y + radius > h - 2) vertices = clipCell(vertices, v => v.y - h + 2);
+    for (const q of points) {
+      if (p === q) continue;
+      const dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
+      if (d2 >= 4 * radius * radius) continue;
+      if (d2 === 0) {
+        if (q.id < p.id) return {id: p.id, vertices: []};
+        continue;
+      }
+      // Clip to p's side of the perpendicular bisector of p and q.
+      vertices = clipCell(vertices, v => (v.x - p.x) * dx + (v.y - p.y) * dy - d2 / 2, q.id);
+    }
+    return {id: p.id, vertices};
+  });
+}
+
+const partitionBoundaries = (() => {
+  let cache;
+  const toggle = $('partition-boundaries');
+  toggle.onchange = drawGraph;
+
+  function enabled(isPartition, frame, original) {
+    $('partition-boundaries-label').hidden = !isPartition;
+    toggle.disabled = original || !Array.isArray(frame?.part);
+    return isPartition && toggle.checked && !toggle.disabled;
+  }
+
+  function draw(pen, points, view, w, h, part) {
+    // Only the owners change between epochs. Keep one set of screen-space
+    // cells until the visible sample, its positions or the canvas changes.
+    if (!cache || cache.xy !== view.xy || cache.ids !== view.ids || cache.w !== w || cache.h !== h) {
+      cache = {xy: view.xy, ids: view.ids, w, h, cells: partitionCells(points, w, h)};
+    }
+    const regions = new Map();
+    for (const {id, vertices} of cache.cells) {
+      const owner = part[id];
+      if (!vertices.length || !Number.isInteger(owner) || owner < 0) continue;
+      if (!regions.has(owner)) regions.set(owner, {fill: new Path2D(), border: new Path2D()});
+      const {fill, border} = regions.get(owner);
+      const start = vertices.at(-1);
+      fill.moveTo(start.x, start.y);
+      border.moveTo(start.x, start.y);
+      for (const v of vertices) {
+        fill.lineTo(v.x, v.y);
+        // Omit shared edges within this part, including on a sampled graph.
+        if (v.neighbor === null || part[v.neighbor] !== owner) {
+          border.lineTo(v.x, v.y);
+        } else {
+          border.moveTo(v.x, v.y);
+        }
+      }
+      fill.closePath();
+    }
+    for (const [owner, {fill, border}] of regions) {
+      const color = colors[owner % colors.length];
+      pen.save();
+      pen.fillStyle = color + '1a';
+      pen.fill(fill);
+      // Keep each stroke on its own side of a shared boundary.
+      pen.clip(fill);
+      pen.strokeStyle = color + '99';
+      pen.lineWidth = 2.4;
+      pen.lineCap = 'round';
+      pen.lineJoin = 'round';
+      pen.stroke(border);
+      pen.restore();
+    }
+  }
+  return {enabled, draw};
 })();
 
 mode('sparse');

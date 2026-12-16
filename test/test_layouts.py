@@ -86,3 +86,24 @@ def test_computed_layout_is_ready_for_first_live_frame():
     subprocess.run(
         ["node", "-"], input=setup + source + go + cases, text=True, check=True
     )
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_boundary_overlay_precedes_edges_and_is_exported(live):
+    page = html(live, catalog=False)
+    assert page.count('id="partition-boundaries" checked') == 1
+    start = page.index("function drawGraph()")
+    assert page.index("partitionBoundaries.draw(", start) < page.index(
+        "g.edges.forEach(", start
+    )
+    assert "toggleAttribute('checked', $('partition-boundaries').checked)" in page
+
+
+@pytest.mark.skipif(not which("node"), reason="JavaScript runtime required")
+def test_partition_regions_use_displayed_nodes_and_current_assignments():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "visual/partition_boundaries.js").read_text()
+    setup, checks = (root / "test/partition_boundary_checks.js").read_text().split(
+        "// BEGIN ASSERTIONS"
+    )
+    subprocess.run(["node", "-"], input=setup + source + checks, text=True, check=True)

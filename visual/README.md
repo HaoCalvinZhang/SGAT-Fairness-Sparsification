@@ -70,12 +70,13 @@ Open **Graph Visualizer** below the graph and select **Compute**. You can do thi
 * **Large graphs.** The lab draws up to 320 original nodes. It allocates display slots by community size and selects neighboring vertices within communities. On Cora, all 2,708 nodes and 5,278 edges inform the layout. The computed view contains 320 nodes and 524 edges between them. Model fitting and metrics use the complete input graph.
 * **Save and reset.** Compute automatically saves the node IDs and positions for this topology. They carry across methods, epochs and tasks. The notebook and live server share the `layouts/` directory under `FAIRSPARSEPART_SCRATCH` (default `/rcfs/scratch/dass304/Fair`). The standalone HTML stores layouts in the browser that opened the file. **Reset** clears the saved drawing for the current graph and restores its original view.
 * **Read the edges.** Solid lines show retained edges in sparsification and internal edges in partitioning. Rust-colored dashed lines show removed or cut edges. Toggle **Show removed** to hide or reveal them. **Original** shows the input edges at the same positions. Hover a node to see its ID, group and retained/original neighbor counts.
+* **Partition boundaries** shades nearby nodes of the same part in their legend color. A part can appear as several separate regions. The outlines follow the visible nodes during training and replay, so on a sampled graph they show only the displayed subset. Uncheck **Partition boundaries** to hide them without moving nodes. **Original** temporarily hides them too. Saved HTML replays remember the checkbox setting.
 
 **Save replay** includes the computed positions in the downloaded HTML. You can open it offline and scrub the recorded frames. [Example Cora replay from the A100 notebook](/rcfs/scratch/dass304/Fair/cora-visualizer-fc1ioz7p/cora-replay.html) · [Preview image](/rcfs/scratch/dass304/Fair/cora-visualizer-fc1ioz7p/cora-retained-and-removed.png)
 
 ## View or run structural fairness partitioning
 
-In the live lab or notebook, select **Partition → Method → Structural fairness partitioning**. Adjust the **Structural fairness weights** and click **Run experiment** to fit the balanced GNN. **Compare methods** includes the same configuration alongside the partition baselines.
+In the live lab or notebook, select **Partition → Method → Structural fairness partitioning**. Type a whole number from 2 to 16 in **Number of parts**. The default is 3. Adjust the **Structural fairness weights** and click **Run experiment** to fit the balanced GNN. **Compare methods** uses the same part count for every method.
 
 For each part to favor a particular neighbor relationship, use **Within-part mixing target** in the left panel.
 
@@ -85,7 +86,7 @@ For each part to favor a particular neighbor relationship, use **Within-part mix
 
 Saved examples from the A100 show the same Karate graph partitioned both ways. [Edge homophily replay](/rcfs/scratch/dass304/Fair/partition-mixing-sh0ve49g/karate_learned_homophily_edge/replay.html) · [Node heterophily replay](/rcfs/scratch/dass304/Fair/partition-mixing-sh0ve49g/karate_learned_heterophily_node/replay.html)
 
-Open [FairSparsePart.html](FairSparsePart.html) directly, or use `/demo/`, to replay the bundled GPU runs. **Recorded GPU partitioning** opens the saved PyTorch run. In this standalone file, **Partition → Structural fairness partitioning (balanced swaps) → Run experiment** starts the small JavaScript solver on your browser’s CPU.
+Open [FairSparsePart.html](FairSparsePart.html) directly, or use `/demo/`, to replay the bundled GPU runs. **Recorded GPU partitioning** opens the saved PyTorch run. In this standalone file, **Partition → Structural fairness partitioning (balanced swaps) → Run experiment** starts the small JavaScript solver on your browser’s CPU. Offline comparisons include cached METIS results for 2, 3, 4 and 6 parts and skip METIS for other counts.
 
 ## Compare supervised sparsifiers
 

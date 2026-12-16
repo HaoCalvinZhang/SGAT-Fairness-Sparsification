@@ -13,9 +13,52 @@ from .layouts import layout_request
 from .runner import execute
 from .storage import ROOT, catalog_records, public_record
 
+MAX_LAB_PARTS = 16
+
 
 def _method_labels_and_partition_controls(page):
     """Use the same method identifier in both engines and name the objective where it is used."""
+    start = page.index('<select id="parts">')
+    end = page.index("</select>", start) + len("</select>")
+    page = (
+        page[:start]
+        + f""" (2–{MAX_LAB_PARTS})<input type="number" id="parts" min="2" max="{MAX_LAB_PARTS}" step="1" value="3" required>
+<span class="tiny" id="parts-note" hidden>Offline METIS is available only for 2, 3, 4 or 6 parts. Comparisons skip it for other counts.</span>"""
+        + page[end:]
+    )
+    page = page.replace(
+        "c.K=val('parts');",
+        """const parts=$('parts');
+    if(!parts.checkValidity())throw Error('Enter a whole number of parts from 2 to '+parts.max+'.');
+    c.K=parts.valueAsNumber;""",
+        1,
+    )
+    # The standalone viewer only has METIS assignments for the original presets.
+    page = page.replace(
+        "  let c;try{c=config()}catch{return}",
+        """  if(!LIVE&&!s){
+    const missing=$('parts').checkValidity() && !BANK[g].metis[$('parts').valueAsNumber];
+    $('parts-note').hidden=!missing;
+    $('method').querySelector('option[value="metis"]').disabled=missing;
+  }
+  let c;try{c=config()}catch{return}""",
+        1,
+    )
+    page = page.replace(
+        "    let inputs=all.map(k=>config(k));",
+        """    if(!LIVE && task==='partition' && !$('parts-note').hidden){
+      if(multi) all=all.filter(k=>k!=='metis');
+      else if(all[0]==='metis') throw Error('Choose another method or a cached METIS part count.');
+    }
+    let inputs=all.map(k=>config(k));""",
+        1,
+    )
+    # Use distinct six-digit colors for every part. Edge rendering appends alpha.
+    page = page.replace(
+        "'#3c979a'];",
+        "'#3c979a','#b7428c','#68953a','#875337','#5577cc','#d45523','#715b95','#137aaf','#50565e'];",
+        1,
+    )
     page = page.replace(
         "LIVE?'Learned · balanced GNN':'Learned · fair swaps'",
         "LIVE?'Structural fairness partitioning':'Structural fairness partitioning (balanced swaps)'",
@@ -307,6 +350,7 @@ def _graph_visualizer(page):
 #layout-summary{font-weight:400;margin-inline-start:.5rem}.visualizer-actions{gap:10px;margin-top:8px;flex-wrap:wrap}
 .edge-key{display:inline-block;vertical-align:middle;width:20px;border-top:2px solid #537976;margin-right:4px}
 .edge-key.removed{border-top:2px dashed #bf442b}
+.graph-options{flex-wrap:wrap;row-gap:5px}
 """
     page = page.replace("</style>", style + "</style>", 1)
     page = page.replace(
@@ -317,6 +361,14 @@ def _graph_visualizer(page):
     page = page.replace(
         '<div id="legend" class="row legend"></div>',
         '<div id="legend" class="row legend"></div>' + legend,
+        1,
+    )
+    page = page.replace(
+        '<div class="row"><label><input type="checkbox" id="faint"',
+        '''<div class="row graph-options">
+<label id="partition-boundaries-label" hidden title="Nearby nodes in the same part share an outline. One part can have several regions.">
+<input type="checkbox" id="partition-boundaries" checked> Partition boundaries</label>
+<label><input type="checkbox" id="faint"''',
         1,
     )
     page = page.replace(
@@ -348,13 +400,16 @@ def _graph_visualizer(page):
     page = page.replace(
         "if(!g.ids.length){points=[];",
         """const view=graphVisualizer.view(g);g=view.graph;
-  graphVisualizer.edgeLegend(f,active.meta.cfg.task==='partition',show);
+  const isPartition=active.meta.cfg.task==='partition';
+  graphVisualizer.edgeLegend(f,isPartition,show);
+  const boundaries=partitionBoundaries.enabled(isPartition,f,show);
   if(!view.ids.length){points=[];""",
         1,
     )
     page = page.replace(
         "points=g.xy.map(([x,y],i)=>placed[g.ids[i]]={x:gap+x*ww,y:gap+y*hh,id:g.ids[i]});",
-        "points=view.xy.map(([x,y],i)=>placed[view.ids[i]]={x:gap+x*ww,y:gap+y*hh,id:view.ids[i]});",
+        """points=view.xy.map(([x,y],i)=>placed[view.ids[i]]={x:gap+x*ww,y:gap+y*hh,id:view.ids[i]});
+  if(boundaries)partitionBoundaries.draw(pen,points,view,w,h,part);""",
         1,
     )
     page = page.replace(
@@ -380,6 +435,7 @@ def _graph_visualizer(page):
             "community_layout.js",
             "layout_store.js",
             "graph_visualizer.js",
+            "partition_boundaries.js",
         )
     )
     return page.replace("\nmode('sparse');", "\n" + scripts + "\nmode('sparse');", 1)
@@ -534,12 +590,12 @@ def browser_request(data, device, out):
         else set(PARTITION) - {"frozen_transfer"}
     ):
         raise ValueError("unsupported lab method")
-    if (
-        not 1 <= data["epochs"] <= 500
-        or not 0 <= data.get("teacher_steps", 0) <= 200
-        or not 2 <= data.get("K", 2) <= 16
+    if not 1 <= data["epochs"] <= 500 or not 0 <= data.get("teacher_steps", 0) <= 200:
+        raise ValueError("lab limits are 500 epochs and 200 teacher attempts")
+    if "K" in data and (
+        type(data["K"]) is not int or not 2 <= data["K"] <= MAX_LAB_PARTS
     ):
-        raise ValueError("lab limits are 500 epochs, 200 teacher attempts and 16 parts")
+        raise ValueError(f"number of parts must be an integer from 2 to {MAX_LAB_PARTS}")
     values = {
         k: data[k]
         for k in (
