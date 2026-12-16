@@ -99,6 +99,25 @@ To reproduce either seed-7 comparison, run the command below with `--graph cora`
 
 The seed-7 GPU examples are also in the run catalog. Open either saved HTML replay to inspect the selected checkpoint and its graph. [Public split replay](/rcfs/scratch/dass304/Fair/cora-tunedgnn-Unh3TZ25/example_public/replay.html) · [tunedGNN split replay](/rcfs/scratch/dass304/Fair/cora-tunedgnn-Unh3TZ25/example_tunedgnn/replay.html)
 
+### Cora sparsification and partitioning with tunedGNN
+
+On 16 December 2026, all runs used the same `cora-tunedgnn` split (seed 123), optimization seeds 7, 13, 23, 37 and 53, and one A100 at `a100-08`. Each classifier used three 512-channel layers, dropout 0.7, Adam at 0.001, weight decay 0.0005 and 500 epochs. We locked validation-selected checkpoints before scoring 1,000 test vertices. Accuracy is the mean ± sample standard deviation across seeds. The retention gap is the average absolute difference, in percentage points, between the fractions of neighbors retained by vertices of original degree below four and those of degree four or higher.
+
+| Transformation | Edges kept | Test accuracy | Retention gap | New isolates |
+|---|---:|---:|---:|---:|
+| Full graph, classification only | 100% | 84.94% ± 1.16 | 0.00 | 0 |
+| Plain Gumbel, classification only | 50% | 82.40% ± 0.99 | 1.73 | 454.4 |
+| Task-guided Gumbel, classification only | 50% | 81.80% ± 0.93 | 46.40 | 140.4 |
+| Plain Gumbel, notebook fairness weights | 50% | 82.08% ± 1.04 | 1.73 | 453.2 |
+| Task-guided Gumbel, notebook fairness weights | 50% | 79.94% ± 0.86 | 2.18 | 306.2 |
+| Structural partition, default | 71.05% | 80.24% ± 1.40 | 0.46 | 298.8 |
+| Structural partition, wide | 83.84% | 82.10% ± 1.44 | 0.22 | 115.8 |
+| METIS with exact size repair | 94.76% | 84.34% ± 0.52 | 2.20 | 6.8 |
+
+Each partition has 903, 903 and 902 vertices. The structural model uses 64 hidden channels, learning rate 0.01 and 40 epochs by default. The wide experiment uses 512 channels, learning rate 0.001 and 500 epochs. Both use the structural objective without class labels. We measured downstream accuracy by fitting one fresh classification-only GCN across the three parts using only internal edges.
+
+When the task-guided sparsifier used the same edge count as the default partition for each seed, fresh classifiers scored **82.26%** on the sparsified graph and **80.24%** on the partitioned graph. Their retention gaps were 1.74 and 0.46 percentage points. The sparsifier uses training labels to select edges. The complete comparison includes random, k-NN, MST, LDG, matched fairness controls, and per-group metrics. [Results and protocol](/rcfs/scratch/dass304/Fair/cora-tunedgnn-both-20261216-UkygAss6/results.md) · [Comparison figure](/rcfs/scratch/dass304/Fair/cora-tunedgnn-both-20261216-UkygAss6/cora_benchmark.pdf) · [Per-seed CSV and paths](/rcfs/scratch/dass304/Fair/cora-tunedgnn-both-20261216-UkygAss6/per_seed.csv)
+
 ### Legacy classifier at 50% edge retention
 
 Mean held-out node accuracy at 50% edge retention, using the legacy two-layer GCN (`--backbone gcn`) and 40 epochs per method on one A100. The three small fixtures use training seeds 7, 13, 23, 37 and 53 on their bundled splits. Cora uses the first three seeds and the public Planetoid split. All four columns use the same classifier training, fairness weights and validation checkpoint rule. Model development used the small fixtures' training and validation splits. Checkpoint hashes were locked before test scoring.

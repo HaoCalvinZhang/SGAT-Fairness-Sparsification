@@ -324,6 +324,13 @@ def _graph_visualizer(page):
         "const m=active.meta,c=m.cfg,g=m.graph; graphVisualizer.select(g,c.graph,active.view_layout);",
         1,
     )
+    # Finish any pending preview, compute or reset while the kernel can still
+    # service layout requests. During training it is busy streaming epochs.
+    page = page.replace(
+        "let inputs=all.map(k=>config(k));disable(true);",
+        "let inputs=all.map(k=>config(k));disable(true);await graphVisualizer.ready();",
+        1,
+    )
     save_start = page.index("$('save').onclick=")
     save_end = page.index("$('load').onclick=", save_start)
     page = (

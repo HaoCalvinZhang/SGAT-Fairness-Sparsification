@@ -5,11 +5,8 @@ const graphVisualizer = (() => {
   let current = null;
 
   function keyFor(graph, id) {
-    // The same graph can arrive as a preview, a live trace or a saved record.
-    // Never reuse coordinates solely by a display name or experiment seed.
-    if (!graphKeys.has(graph)) {
-      graphKeys.set(graph, JSON.stringify([id, graph.n, graph.m, graph.edges]));
-    }
+    if (graph.edges.length !== graph.m) return 'preview:' + id;
+    if (!graphKeys.has(graph)) graphKeys.set(graph, layoutTopology(graph));
     return graphKeys.get(graph);
   }
 
@@ -36,15 +33,24 @@ const graphVisualizer = (() => {
       (Number.isInteger(clusters) ? ' ' + clusters + ' communities.' : '') + sample;
     $('layout-message').textContent = state.message || (state.layout ? computed :
       'Compute a layout from the original graph and reuse it across runs.');
-    $('layout-compute').disabled = state.pending;
-    $('layout-reset').disabled = state.pending || !state.layout && !state.error;
+    $('layout-compute').disabled = !!state.pending;
+    $('layout-reset').disabled = !!state.pending || !state.layout && !state.error;
     if (redraw) drawGraph();
   }
 
-  async function read(state) {
-    state.pending = true;
-    state.message = 'Checking for a saved layout…';
+  function request(state, action) {
+    if (!state || state.pending) return;
+    const operation = action === 'get' ? read(state) : update(state, action);
+    state.pending = operation.finally(() => {
+      state.pending = null;
+      refresh(state);
+    });
     refresh(state, false);
+    return state.pending;
+  }
+
+  async function read(state) {
+    state.message = 'Checking for a saved layout…';
     try {
       const saved = await window.graphLayoutStore('get', state.request);
       const chosen = saved.layout || (saved.allowSnapshot && state.snapshot);
@@ -55,26 +61,25 @@ const graphVisualizer = (() => {
     } catch (error) {
       state.error = true;
       state.message = 'Could not load the saved layout. ' + error.message;
-    } finally {
-      state.pending = false;
-      refresh(state);
     }
   }
 
   function select(graph, id, snapshot) {
     const name = graph.id || id;
     const key = keyFor(graph, name);
-    if (current?.key === key) {
+    // A Cora preview resolves to a full graph before training. Keep its layout
+    // synchronously when the kernel sends that same topology with live frames.
+    if (current?.key === key || (current?.loaded && keyFor(current.loaded) === key)) {
       current.graph = graph;
       const changed = current.snapshot !== snapshot;
       current.snapshot = snapshot;
-      if (changed && !current.pending) read(current);
+      if (changed && !current.pending) request(current, 'get');
       else refresh(current, false);
       return;
     }
     let state = states.get(key);
     if (!state) {
-      state = {key, graph, request: {...graph, id: name}, loaded: null, layout: null, pending: false};
+      state = {key, graph, request: {...graph, id: name}, loaded: null, layout: null, pending: null};
       states.set(key, state);
     }
     state.graph = graph;
@@ -82,7 +87,7 @@ const graphVisualizer = (() => {
     current = state;
     // Recheck persistent state on re-entry; Reset may have come from a different view.
     if (state.pending) refresh(state, false);
-    else read(state);
+    else request(state, 'get');
     if (states.size > 12) {
       for (const [k, item] of states) {
         if (!item.pending && item !== current) states.delete(k);
@@ -99,13 +104,9 @@ const graphVisualizer = (() => {
     return {graph: data, ids: current.layout.ids, xy: current.layout.xy};
   }
 
-  async function update(action) {
-    const state = current;
-    if (!state || state.pending) return;
-    state.pending = true;
+  async function update(state, action) {
     state.error = false;
     state.message = action === 'reset' ? 'Restoring the default layout…' : 'Computing the community layout…';
-    refresh(state, false);
     try {
       if (action === 'reset') {
         await window.graphLayoutStore('reset', state.request);
@@ -128,11 +129,6 @@ const graphVisualizer = (() => {
       state.error = true;
       state.message = 'Layout ' + (action === 'reset' ? 'reset' : 'computation or save') +
         ' failed. ' + error.message;
-    } finally {
-      state.pending = false;
-      refresh(state);
-      // A Cora run may start while its placeholder layout is being computed.
-      if (current !== state && current?.request.id === state.request.id && !current.pending) read(current);
     }
   }
 
@@ -145,13 +141,13 @@ const graphVisualizer = (() => {
     $('removed-edge-key').hidden = !$('faint').checked;
   }
 
-  $('layout-compute').onclick = () => update('save');
-  $('layout-reset').onclick = () => update('reset');
+  $('layout-compute').onclick = () => request(current, 'save');
+  $('layout-reset').onclick = () => request(current, 'reset');
   function recordForExport(record) {
     const portable = {...record};
     delete portable.view_layout;
     if (current?.graph === record.meta.graph && current.layout) portable.view_layout = current.layout;
     return portable;
   }
-  return {select, view, edgeLegend, recordForExport};
+  return {select, view, edgeLegend, recordForExport, ready: () => current?.pending};
 })();

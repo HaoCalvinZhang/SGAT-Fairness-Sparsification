@@ -1,3 +1,9 @@
+// Match the Python store without changing the edge order used by frame masks.
+function layoutTopology(graph) {
+  const pairs = graph.edges.map(([u,v])=>u<v?[u,v]:[v,u]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  return JSON.stringify([graph.n, pairs]);
+}
+
 // The notebook and HTTP lab share per-user scratch storage. A standalone
 // file stores its own layout preference in this browser's local storage.
 window.graphLayoutStore = async function(action, graph, layout) {
@@ -26,8 +32,7 @@ window.graphLayoutStore = async function(action, graph, layout) {
     if (!response.ok) throw Error(data.error || 'Unable to access the saved layout.');
     return data;
   }
-  const pairs = graph.edges.map(([u,v])=>u<v?[u,v]:[v,u]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const canonical = JSON.stringify([graph.n,pairs]);
+  const canonical = layoutTopology(graph);
   let key = canonical;
   if (globalThis.crypto?.subtle) {
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));

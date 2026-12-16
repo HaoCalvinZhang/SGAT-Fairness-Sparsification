@@ -6,6 +6,7 @@ from shutil import which
 import pytest
 
 from src import layouts
+from src.lab import html
 
 GRAPH = {"n": 4, "edges": [[0, 1], [2, 3]]}
 DRAWING = {"ids": [2, 0], "xy": [[0.15, 0.6], [0.9, 0.2]], "communities": 2}
@@ -69,4 +70,19 @@ def test_deterministic_community_layout():
     assertions = (root / "test/community_layout_checks.js").read_text()
     subprocess.run(
         ["node", "-"], input=source + "\n" + assertions, text=True, check=True
+    )
+
+
+@pytest.mark.skipif(not which("node"), reason="JavaScript runtime required")
+def test_computed_layout_is_ready_for_first_live_frame():
+    root = Path(__file__).resolve().parents[1]
+    page = html(True, catalog=False)
+    start = page.index("async function go(multi)")
+    go = page[start : page.index("function stopReplay()", start)]
+    scripts = ["layout_store.js", "graph_visualizer.js"]
+    source = "\n".join((root / "visual" / name).read_text() for name in scripts)
+    checks = (root / "test/live_layout_checks.js").read_text()
+    setup, cases = checks.split("// BEGIN ASSERTIONS")
+    subprocess.run(
+        ["node", "-"], input=setup + source + go + cases, text=True, check=True
     )
